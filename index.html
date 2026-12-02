@@ -31,7 +31,8 @@
   <button data-act="photo">Photo mode<kbd>F</kbd></button>
   <div class="m-sep"></div>
   <button data-act="radio">Radio<kbd>Q</kbd></button>
-  <button data-act="map">Map<kbd>B</kbd></button>
+  <button data-act="map">City map<kbd>B</kbd></button>
+  <button data-act="minimap">Minimap<kbd>⇧B</kbd></button>
   <button data-act="sound">Sound<kbd>⇧V</kbd></button>
   <div class="m-sep"></div>
   <button data-act="region">Switch region<kbd>G</kbd></button>
@@ -45,9 +46,26 @@
   <div id="speed"><span id="spd">0</span><small>mph</small></div>
   <div id="info"><span id="mode">auto</span><span id="dist">0.0 mi</span></div>
   <div id="coords" hidden></div>
+  <div id="wp" hidden><i id="wpArrow">▲</i><span id="wpDist"></span></div>
 </div>
 
 <div id="mapwrap" class="hidden"><canvas id="map"></canvas></div>
+
+<div id="bigmap" class="hidden" role="dialog" aria-label="City map">
+  <canvas id="bigmapCv"></canvas>
+  <div class="bm-top">
+    <span class="bm-title">City map</span>
+    <span id="bmInfo"></span>
+  </div>
+  <div class="bm-bar">
+    <button data-bm="next">Next landmark</button>
+    <button data-bm="clear">Clear destination</button>
+    <button data-bm="me">Centre on car</button>
+    <button data-bm="out" aria-label="Zoom out">−</button>
+    <button data-bm="in" aria-label="Zoom in">+</button>
+    <button data-bm="close" class="primary">Close<kbd>B</kbd></button>
+  </div>
+</div>
 
 <div id="touchpad" class="hidden">
   <div id="steerZone" aria-label="Steer: drag left or right"><span class="rail"></span><span id="steerKnob"></span><span class="lbl">drag to steer</span></div>
@@ -103,8 +121,9 @@
     <tr><td>K</td><td>Start or stop a police chase</td></tr>
     <tr><td>L / J</td><td>Headlights auto/on/off / horn</td></tr>
     <tr><td>V</td><td>Garage: ten cars, paint</td></tr>
-    <tr><td>M / Esc</td><td>Menu</td></tr>
-    <tr><td>Q / Shift+V / B</td><td>Radio / all sound / route map</td></tr>
+    <tr><td>M</td><td>Menu (Esc closes it)</td></tr>
+    <tr><td>B / Shift+B</td><td>City map: drag, scroll, click to set a destination / minimap on/off</td></tr>
+    <tr><td>Q / Shift+V</td><td>Radio / all sound</td></tr>
     <tr><td>G / N</td><td>Next city (LA → Miami → Chicago → New York) / new road</td></tr>
     <tr><td>U / P</td><td>Hide interface / pause</td></tr>
   </table>

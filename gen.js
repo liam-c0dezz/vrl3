@@ -288,6 +288,29 @@ export function createGen(THREE, seed, region) {
   function building(G, r, x, y, z, rot, w, d, kind, front, hMul = 1, hero = true) {
     const B = (name, lx, ly, lz, sx, sy, sz, color, uv, opts) => box(G, name, x, y, z, rot, lx, ly, lz, sx, sy, sz, color, uv, opts);
     const f = front;
+    const cs = Math.cos(rot), sn = Math.sin(rot), P = (px, py, pz) => [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs];
+    // street level: glass with lit shop interiors, mullions, a transom, a door, a kick plate, maybe an awning
+    const shopFront = (fx, w, y0, h, awning, zc = 0) => {
+      const gw = w - 0.5, gy = y0 + 0.35, gh = h - 0.35;
+      B('shopglass', f * (fx + 0.03), gy, zc, 0.06, gh, gw, WHITE, [1 / 24, 1 / gh, r(), -gy / gh], { ao: false });
+      B('trim', f * (fx + 0.06), y0, zc, 0.12, 0.35, gw, DARK, null, { ao: false });
+      const frame = pickOf(r, [DARK, col('#2a2d33'), col('#4a3a2a'), col('#e8e4da')]);
+      const n = Math.max(2, Math.round(gw / 2.7));
+      for (let i = 0; i <= n; i++) B('trim', f * (fx + 0.09), y0, zc - gw / 2 + (i * gw) / n, 0.14, h, 0.12, frame, null, { ao: false });
+      B('trim', f * (fx + 0.09), y0 + h * 0.8, zc, 0.14, 0.08, gw, frame, null, { ao: false });
+      B('trim', f * (fx + 0.09), y0 + h - 0.06, zc, 0.16, 0.12, gw + 0.12, frame, null, { ao: false });
+      const dz = zc - gw / 2 + ((((r() * n) | 0) + 0.5) * gw) / n; // a door in one bay
+      B('trim', f * (fx + 0.08), y0, dz, 0.06, Math.min(2.4, h * 0.78), Math.min(1.2, gw / n - 0.3), mul3(frame, 0.6), null, { ao: false });
+      B('chrome', f * (fx + 0.13), y0 + 1.05, dz + 0.3, 0.04, 0.5, 0.04, WHITE, null, { ao: false });
+      if (!awning) return;
+      const ac = pickOf(r, ACCENT), striped = r() < 0.45, ax0 = fx + 0.05, ax1 = fx + 1.5, ay0 = y0 + h + 0.15, ay1 = y0 + h - 0.5;
+      const strips = striped ? Math.max(2, Math.round(gw / 0.6)) : 1;
+      for (let i = 0; i < strips; i++) {
+        const za = zc - gw / 2 + (i * gw) / strips, zb = za + gw / strips, c2 = striped && i % 2 ? WHITE : ac;
+        quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
+        quad(G, 'trim', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.3, zb), P(f * ax1, ay1 - 0.3, za), [f * cs, 0, -f * sn], null, c2);
+      }
+    };
     G.foot.push(x, z, rot, (kind === 'tower' ? d + 5 : d) / 2 + 0.2, (kind === 'tower' ? w + 5 : w) / 2 + 0.2);
     B('trim', 0, -2, 0, d + 0.4, 2.05, w + 0.4, CONCRETE, null, { ao: false }); // plinth below grade
     if (kind === 'deco') {
@@ -295,7 +318,7 @@ export function createGen(THREE, seed, region) {
       const c = pickOf(r, DECO), acc = pickOf(r, ACCENT), neon = pickOf(r, NEON);
       B('facade_deco', 0, 0, 0, d, H, w, c, facadeUV('deco', r));
       if (!hero) { B('trim', 0, H, 0, d + 0.3, 0.8, w + 0.3, WHITE); return; }
-      B('glass', f * (d / 2 + 0.03), 0.25, 0, 0.06, 2.7, w - 1.6, WHITE);
+      shopFront(d / 2, w - 1.0, 0, 2.95, false);
       B('trim', f * (d / 2 + 1.0), 3.0, 0, 2.0, 0.16, w - 0.4, acc);
       for (let k = 1; k < nf; k++) B('trim', f * (d / 2 + 0.32), k * FH + 2.65, 0, 0.64, 0.12, w * 0.94, WHITE);
       B('trim', 0, H, 0, d + 0.3, 0.8, w + 0.3, WHITE);
@@ -320,7 +343,7 @@ export function createGen(THREE, seed, region) {
       B('facade_condo', 0, 0, 0, d, H, w, c, facadeUV('condo', r));
       B('trim', 0, H, 0, d + 0.3, 1.0, w + 0.3, WHITE);
       if (hero) {
-        B('glass', f * (d / 2 + 0.03), 0.2, 0, 0.06, 2.9, w - 2, WHITE);
+        shopFront(d / 2, w - 1.4, 0, 3.05, false);
         B('trim', f * (d / 2 + 1.3), 3.1, 0, 2.6, 0.2, Math.min(w - 2, 9), WHITE);
         for (let k = 1; k < nf; k++) {
           B('trim', f * (d / 2 + 0.75), k * FH - 0.12, 0, 1.5, 0.16, w - 1.2, WHITE, null, { ao: false });
@@ -337,7 +360,7 @@ export function createGen(THREE, seed, region) {
       const tint = pickOf(r, TOWER), neon = pickOf(r, NEON), uv = facadeUV('tower', r);
       B('facade_condo', 0, 0, 0, d + 5, P, w + 5, CONCRETE, facadeUV('condo', r));
       if (hero) {
-        B('glass', f * ((d + 5) / 2 + 0.03), 0.2, 0, 0.06, 4.0, w + 3, WHITE);
+        shopFront((d + 5) / 2, w + 3.4, 0, 4.3, false);
         B('trim', f * ((d + 5) / 2 + 1.6), 4.4, 0, 3.2, 0.25, w * 0.6, WHITE);
       }
       B('trim', 0, P, 0, d + 5.3, 0.6, w + 5.3, WHITE);
@@ -374,8 +397,8 @@ export function createGen(THREE, seed, region) {
       const uv = facadeUV('brick', r);
       B('facade_condo', 0, 0, 0, d, 4.4, w, mul3(c, 0.85), facadeUV('condo', r));
       if (hero) {
-        B('glass', f * (d / 2 + 0.03), 0.3, 0, 0.06, 3.4, w - 1.2, WHITE);
-        B('trim', f * (d / 2 + 1.0), 3.6, 0, 2.0, 0.12, w - 1, pickOf(r, [col('#1f4a3a'), col('#5a1f24'), col('#1a2a4a'), DARK]));
+        const bays = w > 14 ? 2 : 1;
+        for (let i = 0; i < bays; i++) shopFront(d / 2, w / bays - 0.6, 0, 3.6, r() < 0.7, -w / 2 + (w / bays) * (i + 0.5));
       }
       const H1 = Math.min(H, 4.4 + (H - 4.4) * (0.62 + r() * 0.25));
       B('facade_brick', 0, 4.4, 0, d, H1 - 4.4, w, c, uv);
@@ -417,8 +440,7 @@ export function createGen(THREE, seed, region) {
       const units = Math.max(1, Math.round(w / 8)), uw = w / units;
       for (let i = 0; i < units; i++) {
         const uz = -w / 2 + uw * (i + 0.5);
-        B('glass', f * (d / 2 + 0.03), 0.2, uz, 0.06, 2.9, uw - 0.8, WHITE);
-        B('trim', f * (d / 2 + 0.9), 3.05, uz, 1.8, 0.12, uw - 0.6, pickOf(r, ACCENT));
+        shopFront(d / 2, uw - 0.6, 0, 3.0, r() < 0.75, uz);
         sign(G, x, y, z, rot, f * (d / 2 + 0.05), 3.6, uz, Math.min(uw - 1.2, 5.5), 1.05, f, (r() * 16) | 0);
       }
     }
@@ -635,6 +657,36 @@ export function createGen(THREE, seed, region) {
         box(G, 'neon', ox + lx, hBuf[b], oz + lz, 0, 0, 6.5, 0, 0.5, 0.25, 0.5, LAMP, null, { ao: false });
       }
     }
+    // street furniture between the trees: hydrants, bins, news boxes, mailboxes, benches, bike racks
+    for (let e = 0; e < 4; e++) for (let t = 16; t < CHUNK - 8; t += 16) {
+      const SW = K.GRID_HALF + 0.9;
+      const lx = e === 0 ? SW : e === 1 ? CHUNK - SW : t, lz = e === 2 ? SW : e === 3 ? CHUNK - SW : t;
+      if (!okAt(lx, lz) || rr() < 0.25) continue;
+      const b = sample(lx, lz), x = ox + lx, y = hBuf[b], z = oz + lz, rot = e < 2 ? 0 : Math.PI / 2, k = rr();
+      const nx = e === 0 ? 1 : e === 1 ? -1 : 0, nz = e === 2 ? 1 : e === 3 ? -1 : 0; // facing the street
+      if (k < 0.22) { tpl(G, 'trim', T.cyl, x, y, z, 0, 0.32, 0.62, [TEMP ? col('#c8a020') : col('#c0392b'), C0, C0]); box(G, 'trim', x, y + 0.62, z, 0, 0, 0, 0, 0.18, 0.1, 0.18, METAL, null, { ao: false }); }
+      else if (k < 0.42) tpl(G, 'trim', T.cyl, x, y, z, 0, 0.5, 0.95, [col(NY ? '#2f5a3a' : '#3a3d42'), C0, C0]);
+      else if (k < 0.58) for (let i = 0; i < 2 + ((rr() * 2) | 0); i++) box(G, 'trim', x - nz * i * 0.55, y, z + nx * i * 0.55, rot, 0, 0, 0, 0.45, 1.05, 0.42, pickOf(rr, [col('#c0392b'), col('#1f5fa8'), col('#f2c12e'), col('#2a8a4a'), WHITE]), null, { ao: false });
+      else if (k < 0.7 && TEMP) { box(G, 'trim', x, y, z, rot, 0, 0, 0, 0.55, 1.1, 0.5, col('#1f4fa0'), null, { ao: false }); box(G, 'trim', x, y + 1.1, z, rot, 0, 0, 0, 0.55, 0.12, 0.5, col('#1f4fa0'), null, { ao: false }); }
+      else if (k < 0.85) { // a bench with its back to the buildings
+        box(G, 'trim', x, y + 0.42, z, rot, 0, 0, 0, 0.5, 0.06, 1.8, col('#6a4a32'), null, { ao: false });
+        box(G, 'trim', x, y + 0.5, z, rot, -(nx + nz) * 0.22, 0, 0, 0.06, 0.45, 1.8, col('#6a4a32'), null, { ao: false });
+        for (const s2 of [-0.75, 0.75]) box(G, 'trim', x, y, z, rot, 0, 0, s2, 0.45, 0.42, 0.08, DARK, null, { ao: false });
+      } else for (let i = 0; i < 3; i++) box(G, 'trim', x - nz * (i - 1) * 0.7, y, z + nx * (i - 1) * 0.7, rot, 0, 0, 0, 0.06, 0.8, 0.6, METAL, null, { ao: false }); // bike rack hoops
+    }
+    // the grid intersection at this chunk's south-west corner: a signal pole and a street-name sign
+    if (okAt(K.GRID_HALF + 1.0, K.GRID_HALF + 1.0)) {
+      const lx = K.GRID_HALF + 1.0, b = sample(lx, lx), x = ox + lx, y = hBuf[b], z = oz + lx;
+      box(G, 'trim', x, y, z, 0, 0, 0, 0, 0.18, 4.6, 0.18, DARK, null, { ao: false });
+      box(G, 'trim', x, y + 3.2, z, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
+      for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', x, y + 3.2 + dy - 0.1, z - 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
+      atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, (cx * 5 + cz * 3 & 15), 4);
+      atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, (cx * 7 + cz * 11 & 15), 4);
+      for (let k2 = 0; k2 < 2; k2++) { // manhole covers in the lanes
+        const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8), yb = hBuf[sample(mx - ox, 0)];
+        if (okAt(mx - ox, 12)) tpl(G, 'trim', T.cyl, mx, yb + 0.03, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
+      }
+    }
     const beachy = dist === 'deco' || dist === 'beach';
     gridStreets(G, ox, oz);
     const bigPark = isParkSide(ox + CHUNK / 2, oz + CHUNK / 2);
@@ -659,8 +711,13 @@ export function createGen(THREE, seed, region) {
     const lots = [];
     if (dist === 'downtown') { // [lx, lz, w (along z), d (along x)]: clear of the four-lane streets and their sidewalks
       const k2 = TEMP ? (rr() < 0.5 ? 'classic' : 'tower') : rr() < 0.5 ? 'tower' : 'condo';
-      if (rr() < 0.45) lots.push([32, 32, 34, 34, TEMP && rr() < 0.4 ? 'classic' : 'tower']);
-      else { lots.push([21, 32, 34, 18, 'tower']); lots.push([43, 32, 34, 18, k2]); }
+      const q = rr();
+      if (q < 0.3) lots.push([32, 32, 34, 34, TEMP && rr() < 0.4 ? 'classic' : 'tower']);
+      else if (q < 0.65) { lots.push([21, 32, 34, 18, 'tower']); lots.push([43, 32, 34, 18, k2]); }
+      else for (const [a, b] of [[21, 23], [43, 23], [21, 41], [43, 41]]) { // four narrower buildings: a varied street wall
+        const kk = TEMP ? (rr() < 0.55 ? 'classic' : rr() < 0.5 ? 'tower' : 'shop') : rr() < 0.4 ? 'tower' : rr() < 0.7 ? 'condo' : 'shop';
+        lots.push([a, b, 16.5, kk === 'tower' ? 13 : 18, kk, a < 32 ? -1 : 1]);
+      }
     } else if (TEMP) { // rows of brownstones and three-flats facing the side streets
       for (const [lx, front] of [[18, -1], [46, 1]]) for (let lz = 15; lz <= 49; lz += 8.5) lots.push([lx, lz, 8.3, 14, rr() < 0.85 ? 'brown' : 'classic', front]);
     } else if (beachy) {
@@ -674,7 +731,7 @@ export function createGen(THREE, seed, region) {
       const front = fr || (lx < CHUNK / 2 ? -1 : 1);
       const skyline = TEMP ? 1.0 + 1.1 * sstep(-0.2, 0.5, noise(cx * 0.21 + 4, cz * 0.19)) : 0.6 + 0.9 * sstep(-0.1, 0.6, noise(cx * 0.21 + 4, cz * 0.19));
       const hm = kind === 'tower' || kind === 'classic' ? skyline * (kind === 'classic' && dist !== 'downtown' ? 0.35 : 1) : kind === 'condo' ? 0.6 : 1;
-      building(G, rr, ox + lx, y, oz + lz, 0, w, d, kind, front, hm, kind === 'house' || kind === 'brown' || kind === 'deco');
+      building(G, rr, ox + lx, y, oz + lz, 0, w, d, kind, front, hm, true);
       if (kind === 'house') {
         tpl(G, 'props', streetTree(rr()), ox + lx + front * (d / 2 + 2), y, oz + lz + w * 0.45, rr() * 6, 0.8, 0.7 + rr() * 0.3, palmC(), rr());
         tpl(G, 'props', T.hedge, ox + lx + front * (d / 2 + 1.2), y, oz + lz - w * 0.45, rr() * 6, 2.2, 1, [C0, C(0x3f6a35, 0x4f7a3a), C0], rr(), 1.1);

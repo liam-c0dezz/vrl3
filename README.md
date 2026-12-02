@@ -25,6 +25,9 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 
 ## Open world
 
+- **City map (B):** a full-screen map of the city: the street grid in every direction, built-up blocks, parks, water, every landmark by name, traffic and police. Drag to pan, scroll (or + / −) to zoom. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
+- **Destinations:** a tall orange beacon marks the spot over the rooftops, the minimap pins it (on the rim when it's off the map), and the HUD shows its name, distance and a direction arrow. Reach it and the destination clears.
+- **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the back streets, parks and landmarks.
 - **The main street** is a four-lane boulevard, two lanes each way, with dashed lane lines and a signal over every lane.
 - **Side streets** at every intersection lead into a grid of real four-lane back streets, every 64 m, with centre and edge lines and zebra crossings at each corner. You can leave the main road and explore. Buildings are solid.
 - **Traffic** fills all four lanes of the boulevard. It follows the car ahead and stops at red lights. Signals cycle green, yellow, red.
@@ -33,6 +36,9 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 - **Auto-drive** follows traffic, stops at lights and keeps to city speed in town.
 - **Police chase (K):** cruisers with flashing light bars and a siren pursue you, ram you and box you in. Stay 180 m clear for 12 seconds to escape. If you stop with a cruiser on you, you're busted.
 - **Street detail:**
+  - **Shop fronts** on every building: glass you can see into (shelves of goods, cafés, boutiques, shoppers), mullions, doors, kick plates and striped or plain awnings. They glow at night.
+  - Downtown back-street blocks hold one, two or four buildings, all with full street-level detail.
+  - Back streets have hydrants, trash cans, newspaper boxes, mailboxes (Chicago, New York), benches, bike racks, manhole covers, and a signal pole with street-name signs at each corner.
   - Sidewalks with benches, bus shelters, hydrants, newspaper boxes and trash cans.
   - Street-name signs, crosswalks and stop lines.
   - Royal or fan palms (LA, Miami) or leafy street trees (Chicago, New York), and streetlights.
@@ -57,11 +63,17 @@ Ten cars, each with its own top speed, acceleration, grip and engine sound, and 
 | 9 | Volta E | Electric hyper |
 | 10 | Aria Concept | A detailed 3D concept-car model (see credits) |
 
-Cars 1–4 are lofted: their bodies are swept through cross-sections, like a clay model, with wheel arches, fender flares, a separate glass cabin, and their own lights, vents, diffusers and wings. They're original designs in the style of Italian supercars, with no real names, badges or replicas. Cars 5–9 are smoothed side silhouettes sculpted with tumblehome and plan-view taper. Traffic uses lower-detail versions of them.
+Cars 1–9 are lofted: their bodies are swept through cross-sections, like a clay model, with rounded noses and tails, wheel arches, fender flares and a separate glass cabin. Two families share the details:
+
+- **Curvy** (Rosso Dodici, Rosso Spider, Apex HX, Gran Corsa GT, Volta E): long swept headlamps with an LED brow that follow the fender, an oval grille with vertical slats, twin round tail lamps, gills behind the front wheels, a black diffuser band.
+- **Angular** (Saetta LP12, Furia V10, Vector 84, Circuit R): Y-shaped running lights, a big triangular side scoop ahead of the rear wheel, a full-width black rear grille with Y-shaped tail lamps and hexagonal pipes, carbon sills.
+
+All have dark sills, teardrop mirrors on stalks, door shut lines, brake calipers and their own wings. They're original designs in the style of Italian supercars, with no real names, badges or replicas. Traffic uses lower-detail versions of them.
 
 ## Graphics
 
 - **Lighting and materials:** physically based materials lit by the sun with soft shadows, plus reflections of the live sky on glass, wet roads and clear-coated paint.
+- **Natural shade:** ambient light comes from a softened copy of the sky plus the surrounding city and ground, and is refreshed every few seconds, so streets in shadow read as grey asphalt rather than a blue cast.
 - **Post-processing:** HDR rendering with multi-level bloom, filmic (ACES) tone mapping, colour grading, slight chromatic aberration, grain and a vignette.
 - **Sky:** procedural clouds lit by the sun, a moon and stars.
 - **Water:** a reflective ocean and bay.
@@ -106,9 +118,10 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 | X | Look |
 | F | Photo mode (Enter saves a PNG) |
 | L / J | Headlights / horn |
-| Q / Shift+V / B | Radio / all sound / map |
+| B / Shift+B | City map (click to set a destination) / minimap on or off |
+| Q / Shift+V | Radio / all sound |
 | G / N | Next city (LA, Miami, Chicago, New York) / new road |
-| M / Esc | Menu |
+| M | Menu (Esc closes it) |
 
 On phones: a steering pad at bottom left, Gas, Brake and Handbrake at bottom right, and Chase, Auto and Reset above them.
 
@@ -140,11 +153,11 @@ Links can also use `#sf` or `#sf-1234`.
 - **World:** it builds in the worker; traffic, pedestrians and signals are present; auto-drive stays in lane.
 - **Open world:** the main street has four lanes and traffic in both its inner and outer lanes; cars drive the four-lane back-street grid; pedestrians fall over when hit; landmarks are placed and clear their ground.
 - **Cities:** LA and Miami run on desktop and phone layouts; Chicago and New York on desktop.
-- **Map and looks:** the map renders; looks and cameras switch.
+- **Map and looks:** the minimap renders; B opens the city map paused with streets drawn, a click sets a destination, and closing it shows the beacon and the HUD distance; looks and cameras switch.
 - **Driving:** cruise control, steering takeover, braking and the handbrake; R returns to the road; physics stays finite.
 - **Seasons:** all four cycle.
 - **Menus and modes:**
-  - the pause menu opens and closes;
+  - M opens and closes the pause menu; Esc closes it but doesn't open it;
   - the garage lists 10 cars and swaps them;
   - K starts and ends a chase;
   - photo mode freezes the drive and saves a PNG;
@@ -169,7 +182,7 @@ The first runs everything; the second runs one region on one device.
 | `world.js` | Noise, terrain, districts, the endless road and its queries. Shared by the main thread and the worker. |
 | `gen.js` | Geometry for terrain, plants, buildings, sidewalks, street furniture and building footprints. |
 | `gen-worker.js` | Runs `gen.js` in a background thread. |
-| `cars.js` | The ten cars: the lofted and silhouette car builders and the glTF loader. |
+| `cars.js` | The ten cars: the lofted car builder (two families of details) and the glTF loader. |
 | `landmarks.js` | The hand-modelled landmarks of all four cities. |
 | `game.js` | Rendering and post-processing, sky, weather and seasons, physics and collisions, traffic, pedestrians, signals, police, camera, audio, the map and the interface. |
 | `assets/cars/hero.glb` | The hero car model. |

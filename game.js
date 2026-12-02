@@ -109,7 +109,7 @@ const compMat = fsMat(compU, `
     float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(L), c, sat);
     c = (c - 0.5) * contrast + 0.5;
-    c = mix(c, c * shadowTint * 2.2, (1.0 - smoothstep(0.0, 0.45, L)) * 0.35);
+    c = mix(c, c * shadowTint * 2.2, (1.0 - smoothstep(0.0, 0.45, L)) * 0.22);
     c = mix(c, c * hiTint, smoothstep(0.5, 1.0, L) * 0.4);
     if (look > 0.5 && look < 1.5) c = floor(c * 7.0 + hash(gl_FragCoord.xy) * 0.6 + 0.2) / 7.0; // poster: few tones per channel
     if (look > 1.5) { // riso print
@@ -179,13 +179,13 @@ scene.add(hemi);
 const skyU = {
   zen: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() },
   moonDir: { value: new THREE.Vector3(0, 1, 0) }, cloudLit: { value: new THREE.Color() }, cloudShade: { value: new THREE.Color() },
-  night: { value: 0 }, cover: { value: 0.3 }, time: { value: 0 }, sunSize: { value: 0.00045 },
+  night: { value: 0 }, cover: { value: 0.3 }, time: { value: 0 }, sunSize: { value: 0.00045 }, envDesat: { value: 0 },
 };
 const skyMat = new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
   vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform vec3 zen, hor, sunDir, sunCol, moonDir, cloudLit, cloudShade; uniform float night, cover, time, sunSize; varying vec3 vDir;
+    uniform vec3 zen, hor, sunDir, sunCol, moonDir, cloudLit, cloudShade; uniform float night, cover, time, sunSize, envDesat; varying vec3 vDir;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -206,6 +206,7 @@ const skyMat = new THREE.ShaderMaterial({
         vec3 cc = mix(cloudShade, cloudLit, lit) + sunCol * pow(max(mu, 0.0), 10.0) * 0.5 * day;
         c = mix(c, cc, cov * 0.94);
       } else c = hor;
+      c = mix(c, vec3((c.r + c.g + c.b) / 3.0) * vec3(0.92, 0.98, 1.1), envDesat); // lighting sees a soft, mostly neutral sky
       gl_FragColor = vec4(c, 1.0);
     }`,
 });
@@ -214,12 +215,25 @@ const sky = new THREE.Mesh(skyGeo, skyMat);
 sky.renderOrder = -10; sky.frustumCulled = false;
 scene.add(sky);
 const envScene = new THREE.Scene();
-envScene.add(new THREE.Mesh(skyGeo, skyMat));
+{
+  const envSky = new THREE.Mesh(skyGeo, skyMat);
+  envSky.onBeforeRender = () => { skyU.envDesat.value = 0.72; };
+  envSky.onAfterRender = () => { skyU.envDesat.value = 0; };
+  envScene.add(envSky);
+}
+// Reflections and ambient light also see the surroundings, not just sky: a neutral band from the ground up
+// to ~12° (buildings, hills, street), so shade reads as soft grey instead of saturated sky blue.
+const envBandMat = new THREE.MeshBasicMaterial({ color: 0x8a8580, side: THREE.BackSide, fog: false });
+{
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(5000, 5000, 7060, 32, 1, true), envBandMat); band.position.y = 1060 - 3530; envScene.add(band);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(5000, 32), envBandMat); floor.rotation.x = -Math.PI / 2; floor.position.y = -6000; envScene.add(floor);
+}
 const pmrem = new THREE.PMREMGenerator(renderer);
 let envRT = null, envStamp = { t: -1, cover: -1, rain: -1, at: -99 };
 function updateEnv(force) {
   const changed = Math.abs(envStamp.t - timeOfDay) > 0.003 || Math.abs(envStamp.cover - cover) > 0.04 || Math.abs(envStamp.rain - rain) > 0.05;
-  if (!force && (!changed || simT - envStamp.at < 1.2)) return;
+  // also refresh every few seconds, so the lighting can never stay stuck on a stale sky (a cold blue cast)
+  if (!force && (!changed || simT - envStamp.at < 1.2) && simT - envStamp.at < 6) return;
   const old = envRT;
   envRT = pmrem.fromScene(envScene, 0, 1, 7000);
   scene.environment = envRT.texture;
@@ -372,7 +386,7 @@ const roadTex = canvasTex(1024, 1024, (g, W, H) => {
   const px = W / (2 * ROAD_EDGE), a0 = (ROAD_EDGE - ROAD_HALF) * px, a1 = W - a0;
   if (CA) { g.fillStyle = '#9c8c72'; g.fillRect(0, 0, W, H); speckle(g, 0, 0, W, H, 9000, 0.3, 2); }
   const ax = CA ? a0 : 0, aw = CA ? a1 - a0 : W;
-  g.fillStyle = CA ? '#3e3f44' : '#36383d'; g.fillRect(ax, 0, aw, H);
+  g.fillStyle = CA ? '#45464a' : '#404145'; g.fillRect(ax, 0, aw, H);
   speckle(g, ax, 0, aw, H, 40000, 0.14, 1.5);
   g.fillStyle = 'rgba(20,20,22,.18)';
   for (const ln of [-5.4, -1.8, 1.8, 5.4]) for (const off of [-0.75, 0.75]) g.fillRect(W / 2 + (ln + off - 0.4) * px, 0, 0.8 * px, H); // tyre-worn tracks in each lane
@@ -558,6 +572,51 @@ function seasonize(mat, sway) {
   mat.customProgramCacheKey = () => 'season-' + (sway ? 1 : 0);
   return mat;
 }
+// Shop interiors seen through street-level glass: four different shops side by side, 6 m each
+function shopTexture() {
+  const W = 1024, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), r = mulberry32(911);
+  const walls = ['#e9dcc4', '#d9e4e6', '#f0d9cf', '#d8d2e8', '#e4e0d4', '#cfe0d2'], goods = ['#c0392b', '#2e86de', '#f6b93b', '#38ada9', '#e15f41', '#6a89cc', '#f8c291', '#78e08f'];
+  for (let k = 0; k < 4; k++) {
+    const x0 = k * 256;
+    const wall = walls[(r() * walls.length) | 0];
+    g.fillStyle = wall; g.fillRect(x0, 0, 256, H);
+    // ceiling with a row of warm downlights, floor
+    g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x0, 0, 256, 34);
+    for (let i = 0; i < 5; i++) { const gr = g.createRadialGradient(x0 + 26 + i * 51, 30, 1, x0 + 26 + i * 51, 30, 40); gr.addColorStop(0, 'rgba(255,240,200,0.95)'); gr.addColorStop(1, 'rgba(255,230,180,0)'); g.fillStyle = gr; g.fillRect(x0 + i * 51 - 14, 0, 80, 90); }
+    g.fillStyle = 'rgba(60,45,35,0.55)'; g.fillRect(x0, H - 40, 256, 40);
+    const kind = (r() * 3) | 0;
+    if (kind === 0) { // shelves of goods
+      for (let row = 0; row < 4; row++) {
+        const y = 60 + row * 38;
+        g.fillStyle = '#6b5a4a'; g.fillRect(x0 + 8, y + 26, 240, 5);
+        for (let x = x0 + 12; x < x0 + 244; x += 9 + r() * 8) { g.fillStyle = goods[(r() * goods.length) | 0]; const h = 12 + r() * 13; g.fillRect(x, y + 26 - h, 6 + r() * 5, h); }
+      }
+    } else if (kind === 1) { // café: counter, menu boards, pendant lamps
+      g.fillStyle = '#2d2a26'; g.fillRect(x0 + 20, 70, 90, 46); g.fillStyle = '#f3efe6'; for (let i = 0; i < 6; i++) g.fillRect(x0 + 28, 78 + i * 6, 50 + r() * 20, 2);
+      g.fillStyle = '#8a5a3a'; g.fillRect(x0 + 12, 160, 232, 56); g.fillStyle = '#5a3a24'; g.fillRect(x0 + 12, 160, 232, 8);
+      for (let i = 0; i < 3; i++) { g.fillStyle = '#222'; g.fillRect(x0 + 150 + i * 32, 34, 2, 30); g.fillStyle = '#ffd27a'; g.beginPath(); g.arc(x0 + 151 + i * 32, 70, 9, Math.PI, 0); g.fill(); }
+    } else { // boutique: racks of clothes, a mannequin
+      g.fillStyle = '#9a9a9a'; g.fillRect(x0 + 20, 92, 140, 3);
+      for (let x = x0 + 24; x < x0 + 156; x += 7) { g.fillStyle = goods[(r() * goods.length) | 0]; g.fillRect(x, 95, 6, 50 + r() * 26); }
+      g.fillStyle = '#efe7dc'; g.beginPath(); g.arc(x0 + 205, 84, 10, 0, 7); g.fill(); g.fillRect(x0 + 193, 96, 24, 60); g.fillRect(x0 + 197, 156, 6, 50); g.fillRect(x0 + 207, 156, 6, 50);
+    }
+    // a couple of shoppers
+    for (let i = 0; i < 1 + ((r() * 3) | 0); i++) {
+      const px = x0 + 30 + r() * 196, c = ['#2d3436', '#5f27cd', '#b33939', '#1e3799', '#3d3d3d'][(r() * 5) | 0];
+      g.fillStyle = '#c69c7a'; g.beginPath(); g.arc(px, 120, 9, 0, 7); g.fill();
+      g.fillStyle = c; g.fillRect(px - 11, 130, 22, 56); g.fillStyle = '#2a2a30'; g.fillRect(px - 9, 186, 8, 30); g.fillRect(px + 1, 186, 8, 30);
+    }
+    // glass sheen: a soft diagonal reflection and darkening toward the sides
+    const sh = g.createLinearGradient(x0, 0, x0 + 256, H); sh.addColorStop(0, 'rgba(255,255,255,0.0)'); sh.addColorStop(0.45, 'rgba(255,255,255,0.16)'); sh.addColorStop(0.55, 'rgba(255,255,255,0.0)'); sh.addColorStop(1, 'rgba(255,255,255,0.08)');
+    g.fillStyle = sh; g.fillRect(x0, 0, 256, H);
+    g.fillStyle = 'rgba(20,24,30,0.25)'; g.fillRect(x0, 0, 4, H); g.fillRect(x0 + 252, 0, 4, H);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4;
+  return t;
+}
+const shopTex = shopTexture();
 const std = (o) => new THREE.MeshStandardMaterial(o);
 const FAC = { deco: facadeTextures('deco'), condo: facadeTextures('condo'), tower: facadeTextures('tower'), house: facadeTextures('house'), brick: facadeTextures('brick') };
 const facadeMat = (t, metal = 0) => std({ map: t.map, roughnessMap: t.rough, emissiveMap: t.lit, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true, roughness: 1, metalness: metal });
@@ -566,6 +625,7 @@ const MATS = {
   props: seasonize(std({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide }), true),
   trim: std({ vertexColors: true, roughness: 0.72 }),
   glass: std({ color: 0x52697a, roughness: 0.06, metalness: 0.45, emissive: 0xffc890, emissiveIntensity: 0 }),
+  shopglass: std({ map: shopTex, emissiveMap: shopTex, emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.05, metalness: 0.1 }),
   rail: std({ color: 0xa9d0dc, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.35, depthWrite: false }),
   neon: new THREE.MeshBasicMaterial({ vertexColors: true }),
   sign: new THREE.MeshBasicMaterial({ map: signTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -1360,7 +1420,7 @@ function updateSky(dt) {
   sun.color.copy(PAL.sun); sun.intensity = PAL.sunI * (1 - cover * 0.55) * gloom;
   sun.position.set(R.x + lightDir.x * 300, R.y + Math.max(lightDir.y, 0.12) * 300, R.z + lightDir.z * 300);
   sun.target.position.set(R.x, R.y, R.z);
-  hemi.color.copy(PAL.zen); hemi.groundColor.copy(PAL.fog).multiplyScalar(0.4); hemi.intensity = 0.2 + night * 0.35;
+  hemi.color.copy(PAL.zen).lerp(tmpC.setRGB(1, 0.96, 0.9), 0.45); hemi.groundColor.copy(PAL.sun).multiplyScalar(0.35).lerp(tmpC.setRGB(0.42, 0.38, 0.33), 0.5); hemi.intensity = lerp(0.6, 0.2, night) + night * 0.35; // sky plus warm bounce off sunlit streets
   scene.fog.color.copy(PAL.fog).lerp(tmpC.setRGB(0.48, 0.5, 0.54), rain * 0.6 * (1 - night));
   scene.fog.near = 120 * (1 - rain * 0.6); scene.fog.far = (VIEW_M - 10) * (1 - rain * 0.35);
   horizonU.hor.value.copy(scene.fog.color); horizonU.ridge.value.copy(PAL.ridge).lerp(scene.fog.color, rain * 0.5);
@@ -1369,6 +1429,7 @@ function updateSky(dt) {
   const nightGlow = Math.max(night, rain * 0.4);
   for (const m of FACADES) m.emissiveIntensity = nightGlow * 1.1;
   MATS.glass.emissiveIntensity = nightGlow * 0.22; // shop windows light up
+  MATS.shopglass.emissiveIntensity = 0.22 + nightGlow * 0.75;
   MATS.billboard.emissiveIntensity = nightGlow * 0.9;
   MATS.neon.color.setScalar(lerp(1.3, 2.6, nightGlow));
   MATS.sign.color.setScalar(lerp(0.8, 1.8, nightGlow));
@@ -1381,13 +1442,14 @@ function updateSky(dt) {
   VM.tail.emissiveIntensity = brake > 0.05 || input.hand ? 6 : headOn ? 2.2 : 1.0;
   compU.exposure.value = PAL.exp * (1 + rain * 0.15);
   compU.bloom.value = lerp(0.3, 0.55, nightGlow);
-  compU.shadowTint.value.copy(PAL.zen).lerp(tmpC.setRGB(0.2, 0.22, 0.35), 0.5).convertLinearToSRGB();
+  compU.shadowTint.value.copy(PAL.zen).lerp(tmpC.setRGB(0.21, 0.21, 0.22), lerp(0.88, 0.45, night)).convertLinearToSRGB();
   compU.hiTint.value.setRGB(1, 1, 1).lerp(tmpC2.copy(PAL.sun).convertLinearToSRGB(), 0.35 * (1 - night));
   compU.sat.value = 1.1 - rain * 0.2;
   compU.ink.value.copy(PAL.zen).multiplyScalar(0.25);
   const envI = PAL.env * (1 - rain * 0.25);
   for (const m of ENV_MATS) m.envMapIntensity = envI;
   rainU.uRain.value = rain; rainU.uTime.value = simT; rainU.uCam.value.copy(camera.position); rainU.uWindX.value = 2 + seasonU.uWind.value * 2;
+  envBandMat.color.copy(PAL.fog).lerp(tmpC.setRGB(0.5, 0.48, 0.45), 0.6).multiplyScalar(lerp(0.95, 0.06, night) * (1 - rain * 0.3));
   updateEnv(false);
 }
 
@@ -1636,54 +1698,247 @@ const radio = {
 // Route map
 // ---------------------------------------------------------------------------
 const mapCv = document.getElementById('map'), mapCtx = mapCv.getContext('2d');
-const MAP_THEME = CHI ? { bg: '#e8e8e4', sea: '#5a9ab8', ink: '#1a2230', behind: 'rgba(26,34,48,.35)', car: '#e0403a', grid: 'rgba(26,34,48,.12)' }
-  : NY ? { bg: '#ece8e0', sea: '#4a7aa8', ink: '#1b1d22', behind: 'rgba(27,29,34,.35)', car: '#f2b705', grid: 'rgba(27,29,34,.12)' }
-  : CA ? { bg: '#f3e2c4', sea: '#5a86c8', ink: '#2a1830', behind: 'rgba(42,24,48,.35)', car: '#ff6b57', grid: 'rgba(42,24,48,.12)' }
-  : { bg: '#ece6dc', sea: '#3fa7c8', ink: '#1b1d2a', behind: 'rgba(27,29,42,.35)', car: '#ff3d9a', grid: 'rgba(27,29,42,.12)' };
+const MAP_THEME = CHI ? { bg: '#e8e8e4', sea: '#5a9ab8', ink: '#1a2230', behind: 'rgba(26,34,48,.35)', car: '#e0403a', grid: 'rgba(26,34,48,.12)', street: '#ffffff' }
+  : NY ? { bg: '#ece8e0', sea: '#4a7aa8', ink: '#1b1d22', behind: 'rgba(27,29,34,.35)', car: '#f2b705', grid: 'rgba(27,29,34,.12)', street: '#ffffff' }
+  : CA ? { bg: '#f3e2c4', sea: '#5a86c8', ink: '#2a1830', behind: 'rgba(42,24,48,.35)', car: '#ff6b57', grid: 'rgba(42,24,48,.12)', street: '#fff8ea' }
+  : { bg: '#ece6dc', sea: '#3fa7c8', ink: '#1b1d2a', behind: 'rgba(27,29,42,.35)', car: '#ff3d9a', grid: 'rgba(27,29,42,.12)', street: '#ffffff' };
 let mapTimer = 0;
+// Which 64 m back-street edges exist (same rule as the generator's gridPt), cached per edge.
+const gridEdge = new Map(), _mq = world.Q();
+function gridStreetAt(x, z) {
+  const d = world.districtAt(z);
+  if (d === 'coast' || d === 'causeway' || world.baseH(x, z) < 1.0) return false;
+  if ((x - world.roadXAtZ(z)) * world.OCEAN_SIDE > world.coastDist(z) - 70) return false;
+  world.roadQuery(x, z, _mq);
+  return _mq.d >= 47;
+}
+function gridEdgeOn(kind, i, j) { // kind 0: the street along x = i*CHUNK from z = j*CHUNK; kind 1: along z = j*CHUNK from x = i*CHUNK
+  const key = (kind ? 'z' : 'x') + i + ',' + j;
+  let v = gridEdge.get(key);
+  if (v === undefined) {
+    const x0 = i * CHUNK, z0 = j * CHUNK;
+    v = kind ? gridStreetAt(x0 + 4, z0) && gridStreetAt(x0 + CHUNK - 4, z0) : gridStreetAt(x0, z0 + 4) && gridStreetAt(x0, z0 + CHUNK - 4);
+    if (gridEdge.size > 60000) gridEdge.clear();
+    gridEdge.set(key, v);
+  }
+  return v;
+}
+const isParkChunk = (cx, cz) => { // mirrors the generator's park rule, for the map
+  const zc = (cz + 0.5) * CHUNK, xc = (cx + 0.5) * CHUNK, d = world.districtAt(zc);
+  if (d === 'coast' || d === 'causeway') return false;
+  if (d === 'park' && ((xc - world.roadXAtZ(zc)) * world.OCEAN_SIDE > 0) === CHI) return true;
+  return world.noise(cx * 0.37 + 9.1, cz * 0.41 - 3.3) > 0.42 || ((d === 'deco' || d === 'beach') && world.noise(cx * 0.5, cz * 0.5) > 0.3);
+};
+const MAP_PARK = CA ? '#cfd6a8' : '#c4dcb0', MAP_BLOCK = 'rgba(90,80,100,.1)', MAP_BLDG = 'rgba(90,80,100,.3)';
+// Draw the city around (cx, cz) into a 2D context. heading = null draws north-up; otherwise heading-up.
+// scale = pixels per metre, (ox, oy) = where (cx, cz) lands on screen, radius = world metres to cover.
+function drawCity(g, cx, cz, heading, scale, ox, oy, radius, big) {
+  const up = heading === null ? 0 : heading;
+  const fx = Math.sin(up), fz = Math.cos(up), rx = -Math.cos(up), rz = Math.sin(up);
+  const P = (x, z) => { const dx = x - cx, dz = z - cz; return [ox + (dx * rx + dz * rz) * scale, oy - (dx * fx + dz * fz) * scale]; };
+  // parks and back streets on the 64 m grid
+  const c0x = Math.floor((cx - radius) / CHUNK), c1x = Math.floor((cx + radius) / CHUNK), c0z = Math.floor((cz - radius) / CHUNK), c1z = Math.floor((cz + radius) / CHUNK);
+  const cityNear = (z) => { const d = world.districtAt(z); return d !== 'coast' && d !== 'causeway'; };
+  for (let i = c0x; i <= c1x; i++) for (let j = c0z; j <= c1z; j++) { // city blocks (built up) and parks
+    if (!cityNear((j + 0.5) * CHUNK) || !gridStreetAt((i + 0.5) * CHUNK, (j + 0.5) * CHUNK)) continue;
+    g.fillStyle = isParkChunk(i, j) ? MAP_PARK : MAP_BLOCK;
+    const q = [P(i * CHUNK + 6, j * CHUNK + 6), P(i * CHUNK + CHUNK - 6, j * CHUNK + 6), P(i * CHUNK + CHUNK - 6, j * CHUNK + CHUNK - 6), P(i * CHUNK + 6, j * CHUNK + CHUNK - 6)];
+    g.beginPath(); g.moveTo(...q[0]); for (let k = 1; k < 4; k++) g.lineTo(...q[k]); g.closePath(); g.fill();
+  }
+  g.strokeStyle = MAP_THEME.street; g.lineWidth = Math.max(1.4, K.GRID_HALF * 2 * scale); g.lineCap = 'butt';
+  g.beginPath();
+  for (let i = c0x; i <= c1x + 1; i++) for (let j = c0z; j <= c1z + 1; j++) {
+    if (!cityNear(j * CHUNK + CHUNK / 2)) continue;
+    if (gridEdgeOn(0, i, j)) { const [a, b] = P(i * CHUNK, j * CHUNK), [c, d] = P(i * CHUNK, j * CHUNK + CHUNK); g.moveTo(a, b); g.lineTo(c, d); }
+    if (gridEdgeOn(1, i, j)) { const [a, b] = P(i * CHUNK, j * CHUNK), [c, d] = P(i * CHUNK + CHUNK, j * CHUNK); g.moveTo(a, b); g.lineTo(c, d); }
+  }
+  g.stroke();
+  // buildings that are loaded (their real footprints)
+  g.fillStyle = MAP_BLDG;
+  const foot = (f) => {
+    if (!f) return;
+    for (let i = 0; i < f.length; i += 5) {
+      const x = f[i], z = f[i + 1]; if (Math.abs(x - cx) > radius + 40 || Math.abs(z - cz) > radius + 40) continue;
+      const cs = Math.cos(f[i + 2]), sn = Math.sin(f[i + 2]), hx = f[i + 3] - 0.2, hz = f[i + 4] - 0.2;
+      const q = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => P(x + a * cs + b * sn, z - a * sn + b * cs));
+      g.beginPath(); g.moveTo(...q[0]); for (let k = 1; k < 4; k++) g.lineTo(...q[k]); g.closePath(); g.fill();
+    }
+  };
+  for (const c of chunks.values()) foot(c.foot);
+  for (const sg of segments.values()) foot(sg.foot);
+  // the sea, along the coast beside the road
+  const near = world.roadQuery(cx, cz, world.Q());
+  const ci = clamp(Math.floor((near.d === Infinity ? 0 : near.s) / STEP), 0, road.nFinal - 1);
+  const span = Math.ceil((radius * 1.6) / STEP), i0 = Math.max(0, ci - span), i1 = Math.min(road.nFinal - 1, ci + span), st = big ? 4 : 6;
+  g.fillStyle = MAP_THEME.sea; g.beginPath();
+  for (let i = i0; i <= i1; i += st) { const [x, y] = P(road.xs[i] + world.coastDist(road.zs[i]) * world.OCEAN_SIDE, road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+  { const [a, b] = P(road.xs[i1] + 6000 * world.OCEAN_SIDE, road.zs[i1]), [c, d] = P(road.xs[i0] + 6000 * world.OCEAN_SIDE, road.zs[i0]); g.lineTo(a, b); g.lineTo(c, d); }
+  g.closePath(); g.fill();
+  if (SF) { // bays under the causeways
+    const stepW = big ? 60 : 50, n = Math.ceil(radius / stepW);
+    for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) {
+      const wx = Math.round(cx / stepW) * stepW + a * stepW, wz = Math.round(cz / stepW) * stepW + b * stepW;
+      if (world.causewayK(wz) > 0.4 && world.baseH(wx, wz) < 0) { const [x, y] = P(wx, wz); g.beginPath(); g.arc(x, y, stepW * scale * 0.8, 0, Math.PI * 2); g.fill(); }
+    }
+  }
+  // the boulevard: driven part lighter, the road ahead strong
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const w = Math.max(big ? 3 : 4, K.ROAD_EDGE * 2 * scale), pc = clamp(Math.floor(car.s / STEP), 0, road.nFinal - 1);
+  g.strokeStyle = MAP_THEME.behind; g.lineWidth = w; g.beginPath();
+  for (let i = i0; i <= Math.min(pc, i1); i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+  g.stroke();
+  g.strokeStyle = MAP_THEME.ink; g.beginPath();
+  for (let i = Math.max(pc, i0); i <= i1; i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === Math.max(pc, i0) ? g.moveTo(x, y) : g.lineTo(x, y); }
+  g.stroke();
+  // traffic, police
+  g.fillStyle = MAP_THEME.ink;
+  for (const t of traffic) { const [x, y] = P(t.x, t.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
+  for (const t of gridCars) { if (!t.mesh) continue; const [x, y] = P(t.mesh.position.x, t.mesh.position.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
+  for (const c of chase.cops) { const [x, y] = P(c.x, c.z); g.fillStyle = (simT * 4) % 2 < 1 ? '#e0303a' : '#2f6fe0'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
+  // landmarks
+  for (const L of world.landmarks()) {
+    if (Math.abs(L.x - cx) > radius * 1.5 || Math.abs(L.z - cz) > radius * 1.5) continue;
+    const [x, y] = P(L.x, L.z);
+    g.fillStyle = MAP_THEME.ink; g.beginPath(); g.arc(x, y, big ? 6 : 4, 0, 7); g.fill();
+    g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(x, y, big ? 2.5 : 1.6, 0, 7); g.fill();
+    if (big && LANDMARK_NAME[L.id]) {
+      g.font = '600 12px Archivo, system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.lineWidth = 3; g.strokeStyle = MAP_THEME.bg; g.strokeText(LANDMARK_NAME[L.id], x + 10, y); g.fillStyle = MAP_THEME.ink; g.fillText(LANDMARK_NAME[L.id], x + 10, y);
+    }
+  }
+  return P;
+}
+function drawPin(g, x, y, sz) {
+  g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x - sz, y - sz * 1.2, x - sz * 0.9, y - sz * 2.4, x, y - sz * 2.4); g.bezierCurveTo(x + sz * 0.9, y - sz * 2.4, x + sz, y - sz * 1.2, x, y); g.fill(); g.stroke();
+  g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(x, y - sz * 1.6, sz * 0.38, 0, 7); g.fill();
+}
+function drawCarArrow(g, x, y, ang, sz = 1) {
+  g.save(); g.translate(x, y); g.rotate(ang); g.scale(sz, sz);
+  g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 6); g.lineTo(0, 3); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+}
 function drawMap() {
   const dpr = Math.min(devicePixelRatio || 1, 2), S = mapCv.clientWidth || 168;
   if (mapCv.width !== Math.round(S * dpr)) mapCv.width = mapCv.height = Math.round(S * dpr);
-  const g = mapCtx, Rm = S / 2, scale = (Rm - 8) / 520;
+  const g = mapCtx, Rm = S / 2, scale = (Rm - 8) / 420;
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
   g.save(); g.beginPath(); g.arc(Rm, Rm, Rm - 2, 0, Math.PI * 2); g.clip();
   g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, S, S);
-  const fx = Math.sin(R.h), fz = Math.cos(R.h), rx = -Math.cos(R.h), rz = Math.sin(R.h);
-  const P = (x, z) => { const dx = x - R.x, dz = z - R.z; return [Rm + (dx * rx + dz * rz) * scale, Rm - (dx * fx + dz * fz) * scale]; };
-  const ci = clamp(Math.floor(car.s / STEP), 0, road.nFinal - 1), i0 = Math.max(0, ci - 300), i1 = Math.min(road.nFinal - 1, ci + 320);
-  if (world.citySide(R.z, 1)) {
-    g.strokeStyle = MAP_THEME.grid; g.lineWidth = 1;
-    const x0 = Math.floor((R.x - 560) / CHUNK) * CHUNK, z0 = Math.floor((R.z - 560) / CHUNK) * CHUNK;
-    for (let x = x0; x < R.x + 560; x += CHUNK) { const [a, b] = P(x, R.z - 560), [c, d] = P(x, R.z + 560); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
-    for (let z = z0; z < R.z + 560; z += CHUNK) { const [a, b] = P(R.x - 560, z), [c, d] = P(R.x + 560, z); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+  const P = drawCity(g, R.x, R.z, R.h, scale, Rm, Rm, 470, false);
+  if (waypoint) { // the destination, pinned to the rim when it is off the map
+    let [x, y] = P(waypoint.x, waypoint.z);
+    const dx = x - Rm, dy = y - Rm, d = Math.hypot(dx, dy), lim = Rm - 14;
+    if (d > lim) { x = Rm + dx / d * lim; y = Rm + dy / d * lim; }
+    drawPin(g, x, y + 8, 5);
   }
-  g.fillStyle = MAP_THEME.sea; g.beginPath();
-  for (let i = i0; i <= i1; i += 6) { const [x, y] = P(road.xs[i] + world.coastDist(road.zs[i]) * world.OCEAN_SIDE, road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
-  { const [a, b] = P(road.xs[i1] + 3000 * world.OCEAN_SIDE, road.zs[i1]), [c, d] = P(road.xs[i0] + 3000 * world.OCEAN_SIDE, road.zs[i0]); g.lineTo(a, b); g.lineTo(c, d); }
-  g.closePath(); g.fill();
-  if (SF) for (let a = -10; a <= 10; a++) for (let b = -10; b <= 10; b++) {
-    const wx = Math.round(R.x / 50) * 50 + a * 50, wz = Math.round(R.z / 50) * 50 + b * 50;
-    if (world.causewayK(wz) > 0.4 && world.baseH(wx, wz) < 0) { const [x, y] = P(wx, wz); g.beginPath(); g.arc(x, y, 50 * scale * 0.78, 0, Math.PI * 2); g.fill(); }
-  }
-  g.lineCap = 'round'; g.lineJoin = 'round';
-  g.strokeStyle = MAP_THEME.behind; g.lineWidth = 3; g.beginPath();
-  for (let i = i0; i <= ci; i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
-  g.stroke();
-  g.strokeStyle = MAP_THEME.ink; g.lineWidth = 4; g.beginPath();
-  for (let i = ci; i <= i1; i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === ci ? g.moveTo(x, y) : g.lineTo(x, y); }
-  g.stroke();
-  g.fillStyle = MAP_THEME.bg;
-  for (let i = Math.ceil(ci / 200) * 200; i <= i1; i += 200) { const [x, y] = P(road.xs[i], road.zs[i]); g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fill(); }
-  g.fillStyle = MAP_THEME.ink;
-  for (const t of traffic) { const [x, y] = P(t.x, t.z); g.fillRect(x - 2, y - 2, 4, 4); }
   g.restore();
-  g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
-  g.beginPath(); g.moveTo(Rm, Rm - 9); g.lineTo(Rm + 6, Rm + 6); g.lineTo(Rm, Rm + 3); g.lineTo(Rm - 6, Rm + 6); g.closePath(); g.fill(); g.stroke();
+  drawCarArrow(g, Rm, Rm, 0);
   g.strokeStyle = MAP_THEME.ink; g.lineWidth = 2; g.beginPath(); g.arc(Rm, Rm, Rm - 2, 0, Math.PI * 2); g.stroke();
   const lx = Rm + Math.sin(R.h) * (Rm - 14), ly = Rm - Math.cos(R.h) * (Rm - 14);
   g.fillStyle = MAP_THEME.ink; g.beginPath(); g.arc(lx, ly, 9, 0, 7); g.fill();
   g.fillStyle = MAP_THEME.bg; g.font = '600 10px "JetBrains Mono", ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText('N', lx, ly + 0.5);
+}
+
+// ---- the full-screen city map (B): pan, zoom, pick a destination
+const bigMap = { open: false, cx: 0, cz: 0, scale: 0.35, drag: null, moved: 0 };
+const bigCv = document.getElementById('bigmapCv'), bigCtx = bigCv.getContext('2d');
+let waypoint = null;
+const fmtDist = (m) => (m < 300 ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : (m / 1609.34).toFixed(m < 16000 ? 1 : 0) + ' mi');
+function drawBigMap() {
+  if (!bigMap.open) return;
+  const dpr = Math.min(devicePixelRatio || 1, 2), Wc = bigCv.clientWidth, Hc = bigCv.clientHeight;
+  if (bigCv.width !== Math.round(Wc * dpr) || bigCv.height !== Math.round(Hc * dpr)) { bigCv.width = Math.round(Wc * dpr); bigCv.height = Math.round(Hc * dpr); }
+  const g = bigCtx; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, Wc, Hc);
+  const radius = Math.hypot(Wc, Hc) / 2 / bigMap.scale;
+  world.ensureRoadZ(bigMap.cz + radius + 200);
+  const P = drawCity(g, bigMap.cx, bigMap.cz, null, bigMap.scale, Wc / 2, Hc / 2, radius, true);
+  const [px, py] = P(R.x, R.z);
+  drawCarArrow(g, px, py, -R.h + Math.PI * 0, 1.3);
+  if (waypoint) {
+    const [wx, wy] = P(waypoint.x, waypoint.z);
+    g.setLineDash([6, 6]); g.strokeStyle = MAP_THEME.car; g.lineWidth = 2.5; g.beginPath(); g.moveTo(px, py); g.lineTo(wx, wy); g.stroke(); g.setLineDash([]);
+    drawPin(g, wx, wy, 9);
+  }
+  // scale bar
+  const metres = [50, 100, 200, 500, 1000, 2000, 5000].find((m) => m * bigMap.scale > 70) || 5000;
+  g.fillStyle = MAP_THEME.ink; g.fillRect(24, Hc - 30, metres * bigMap.scale, 3);
+  g.font = '600 12px Archivo, system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+  g.fillText(metres >= 1000 ? metres / 1000 + ' km' : metres + ' m', 24, Hc - 36);
+  $('bmInfo').textContent = waypoint ? 'Destination ' + fmtDist(Math.hypot(waypoint.x - R.x, waypoint.z - R.z)) + ' away' : 'Click anywhere to set a destination';
+}
+function bigMapWorld(clientX, clientY) {
+  const r = bigCv.getBoundingClientRect(), dx = clientX - r.left - r.width / 2, dy = clientY - r.top - r.height / 2;
+  return { x: bigMap.cx - dx / bigMap.scale, z: bigMap.cz - dy / bigMap.scale }; // north-up; world +x is drawn to the left
+}
+function setBigMap(on) {
+  if (on === bigMap.open) return;
+  bigMap.open = on; paused = on || menuOpen; ui.paused.classList.toggle('hidden', !paused);
+  if (on) { setMenu(false); paused = true; bigMap.cx = R.x; bigMap.cz = R.z; }
+  $('bigmap').classList.toggle('hidden', !on);
+  applyChrome();
+  if (on) requestAnimationFrame(drawBigMap);
+}
+function goToLandmark(L) { // stop in the outer lane in front of it
+  const p = roadPoint(L.s, L.side * K.LANE2);
+  setWaypoint(p.x, p.z, LANDMARK_NAME[L.id]);
+}
+function setWaypoint(x, z, label) {
+  waypoint = x === null ? null : { x, z, label: label || null };
+  beacon.visible = !!waypoint;
+  if (waypoint) { beacon.position.set(x, groundAt(x, z), z); toast(label ? 'Destination · ' + label : 'Destination set'); }
+  $('wp').hidden = !waypoint;
+  drawBigMap();
+}
+bigCv.addEventListener('pointerdown', (e) => { bigMap.drag = { x: e.clientX, y: e.clientY, cx: bigMap.cx, cz: bigMap.cz }; bigMap.moved = 0; try { bigCv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+bigCv.addEventListener('pointermove', (e) => {
+  if (!bigMap.drag) return;
+  const dx = e.clientX - bigMap.drag.x, dy = e.clientY - bigMap.drag.y; bigMap.moved = Math.max(bigMap.moved, Math.hypot(dx, dy));
+  bigMap.cx = bigMap.drag.cx + dx / bigMap.scale; bigMap.cz = bigMap.drag.cz + dy / bigMap.scale; drawBigMap();
+});
+bigCv.addEventListener('pointerup', (e) => {
+  if (bigMap.drag && bigMap.moved < 6) { // a click, not a drag: snap to the nearest landmark if one is close, else drop a pin
+    const p = bigMapWorld(e.clientX, e.clientY);
+    const L = world.landmarks().find((l) => Math.hypot(l.x - p.x, l.z - p.z) * bigMap.scale < 14);
+    if (L) goToLandmark(L); else setWaypoint(p.x, p.z);
+  }
+  bigMap.drag = null;
+});
+bigCv.addEventListener('wheel', (e) => { e.preventDefault(); bigMap.scale = clamp(bigMap.scale * Math.exp(-e.deltaY * 0.0015), 0.04, 3); drawBigMap(); }, { passive: false });
+for (const b of document.querySelectorAll('#bigmap [data-bm]')) b.addEventListener('click', () => {
+  const a = b.dataset.bm;
+  if (a === 'close') setBigMap(false);
+  else if (a === 'clear') setWaypoint(null);
+  else if (a === 'in') { bigMap.scale = Math.min(3, bigMap.scale * 1.5); drawBigMap(); }
+  else if (a === 'out') { bigMap.scale = Math.max(0.04, bigMap.scale / 1.5); drawBigMap(); }
+  else if (a === 'me') { bigMap.cx = R.x; bigMap.cz = R.z; drawBigMap(); }
+  else if (a === 'next') { // the next landmark ahead of the car
+    const L = world.landmarks().filter((l) => l.s > car.s + 60).sort((p, q) => p.s - q.s)[0];
+    if (L) { goToLandmark(L); bigMap.cx = L.x; bigMap.cz = L.z; drawBigMap(); }
+  }
+});
+addEventListener('resize', () => drawBigMap());
+// the destination beacon: a tall column of light you can see over the rooftops
+const beacon = (() => {
+  const grp = new THREE.Group();
+  const beamMat = new THREE.MeshBasicMaterial({ color: 0xffa21a, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.4, 420, 20, 1, true).translate(0, 210, 0), beamMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(3.2, 4.2, 40).rotateX(-Math.PI / 2).translate(0, 0.15, 0), new THREE.MeshBasicMaterial({ color: 0xffc04a, transparent: true, opacity: 0.8, depthWrite: false }));
+  grp.add(col, ring); grp.visible = false; scene.add(grp);
+  return grp;
+})();
+function updateWaypoint() {
+  if (!waypoint) return;
+  const dx = waypoint.x - R.x, dz = waypoint.z - R.z, d = Math.hypot(dx, dz);
+  beacon.position.y = groundAt(waypoint.x, waypoint.z);
+  beacon.children[1].scale.setScalar(1 + 0.15 * Math.sin(simT * 4));
+  const rel = wrapAngle(Math.atan2(dx, dz) - R.h);
+  $('wpArrow').style.transform = `rotate(${(-rel * 180 / Math.PI).toFixed(1)}deg)`;
+  $('wpDist').textContent = (waypoint.label ? waypoint.label + ' · ' : '') + fmtDist(d);
+  if (d < 22) { bigMessage(waypoint.label || 'Arrived'); setWaypoint(null); }
 }
 
 // ---------------------------------------------------------------------------
@@ -1715,7 +1970,7 @@ function setSound(on) { settings.sound = on; saveSettings(); audio.setOn(on); bt
 function setRadio(on) { settings.radio = on; saveSettings(); radio.setOn(on); btn('radio').classList.toggle('on', on); if (on) flashStation(); }
 let stationTimer = 0;
 function flashStation() { ui.station.classList.add('show'); clearTimeout(stationTimer); stationTimer = setTimeout(() => ui.station.classList.remove('show'), 5000); }
-function setMap(on) { settings.map = on; saveSettings(); btn('map').classList.toggle('on', on); applyChrome(); }
+function setMap(on) { settings.map = on; saveSettings(); btn('minimap').classList.toggle('on', on); applyChrome(); }
 function setAutoSeasons(on) { autoSeasons = on; settings.autoSeasons = on; saveSettings(); seasonTimer = 0; toast(on ? 'seasons cycle on' : 'seasons cycle off'); }
 function navigate(region, seed) {
   if (params.has('region') || params.has('seed') || params.has('go')) {
@@ -1734,7 +1989,7 @@ const gotoRegion = (id) => navigate(id, 0);
 const newRoad = () => navigate(REGION_ID, ((Math.random() * 1e9) | 0) >>> 0);
 function toggleHelp() { ui.help.classList.toggle('hidden'); btn('help').classList.toggle('on', !ui.help.classList.contains('hidden')); }
 function applyChrome() {
-  const hide = uiHidden || photo.on || garageOpen || !started;
+  const hide = uiHidden || photo.on || garageOpen || !started || bigMap.open;
   ui.hud.classList.toggle('hidden', hide); ui.buttons.classList.toggle('hidden', hide || !menuOpen); ui.menuBtn.classList.toggle('hidden', hide || menuOpen);
   ui.mapWrap.classList.toggle('hidden', hide || !settings.map); ui.photobar.classList.toggle('hidden', !photo.on);
   ui.touchpad.classList.toggle('hidden', hide || !TOUCH || menuOpen);
@@ -1792,7 +2047,7 @@ ui.buttons.addEventListener('click', (e) => {
   if (!a) return;
   e.stopPropagation();
   ({ chase: () => { setMenu(false); setChase(!chase.on); }, resume: () => setMenu(false), auto: () => setAuto(!autoDrive), cam: () => setCam(camMode + 1), time: nextTime, look: () => setLook(settings.look + 1), season: () => setSeason(seasonIdx + 1),
-     photo: () => { setMenu(false); setPhoto(true); }, radio: () => setRadio(!radio.on), sound: () => setSound(!audio.on), map: () => setMap(!settings.map),
+     photo: () => { setMenu(false); setPhoto(true); }, radio: () => setRadio(!radio.on), sound: () => setSound(!audio.on), map: () => { setMenu(false); setBigMap(true); }, minimap: () => setMap(!settings.map),
      reset: () => { setMenu(false); returnToRoad(); toast('back on the road'); }, garage: () => { setMenu(false); setGarage(true); }, region: () => gotoRegion(nextRegion()), new: newRoad, help: toggleHelp })[a]();
   e.target.blur();
 });
@@ -1811,7 +2066,7 @@ btn('season').querySelector('.v').textContent = SEASONS[seasonIdx];
 btn('time').querySelector('.v').textContent = PRESET_NAMES[presetIdx];
 seasonU.uSeason.value.set(seasonIdx === 0 ? 1 : 0, seasonIdx === 1 ? 1 : 0, seasonIdx === 2 ? 1 : 0, seasonIdx === 3 ? 1 : 0);
 cover = WEATHER[seasonIdx].cover;
-btn('sound').classList.toggle('on', settings.sound); btn('radio').classList.toggle('on', settings.radio); btn('map').classList.toggle('on', settings.map);
+btn('sound').classList.toggle('on', settings.sound); btn('radio').classList.toggle('on', settings.radio); btn('minimap').classList.toggle('on', settings.map);
 audio.on = settings.sound; radio.on = settings.radio; ui.station.classList.toggle('off', !settings.radio);
 
 function wakeAudio() { audio.init(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume(); }
@@ -1828,6 +2083,7 @@ addEventListener('keydown', (e) => {
   if (k && !photo.on) { input[k] = true; e.preventDefault(); if (k === 'hand' && autoDrive) setAuto(false); return; }
   if (e.repeat) return;
   if (garageOpen) { if (e.code === 'KeyV' || e.code === 'Escape' || e.code === 'Enter') setGarage(false); return; }
+  if (bigMap.open) { if (e.code === 'KeyB' || e.code === 'Escape' || e.code === 'KeyM') setBigMap(false); else if (e.code === 'Equal' || e.code === 'NumpadAdd') { bigMap.scale = Math.min(3, bigMap.scale * 1.5); drawBigMap(); } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') { bigMap.scale = Math.max(0.04, bigMap.scale / 1.5); drawBigMap(); } return; }
   if (menuOpen && e.code !== 'Escape' && e.code !== 'KeyM' && e.code !== 'KeyH') return;
   if (photo.on) {
     if (e.code === 'Enter' || e.code === 'Space') { photo.save = true; e.preventDefault(); }
@@ -1849,7 +2105,7 @@ addEventListener('keydown', (e) => {
     case 'KeyQ': setRadio(!radio.on); toast(radio.on ? STATION.name : 'radio off'); break;
     case 'KeyV': if (e.shiftKey) { setSound(!audio.on); toast(audio.on ? 'sound on' : 'muted'); } else setGarage(!garageOpen); break;
     case 'KeyM': setMenu(!menuOpen); break;
-    case 'KeyB': setMap(!settings.map); break;
+    case 'KeyB': if (e.shiftKey) setMap(!settings.map); else setBigMap(true); break;
     case 'KeyL': cycleHeadlights(); break;
     case 'KeyK': setChase(!chase.on); break;
     case 'KeyJ': audio.horn(); break;
@@ -1858,7 +2114,7 @@ addEventListener('keydown', (e) => {
     case 'KeyN': newRoad(); break;
     case 'KeyG': gotoRegion(nextRegion()); break;
     case 'KeyP': togglePause(); break;
-    case 'Escape': setMenu(!menuOpen); break;
+    case 'Escape': if (menuOpen) setMenu(false); break; // the menu lives on M; Esc only closes it
   }
 });
 addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) input[k] = false; });
@@ -1969,7 +2225,7 @@ function renderFrame() {
 // Loading screen: rotating tips while the world builds, then three postcards shot in the real world.
 const TIPS = ['Press K to start a police chase.', 'V opens the garage: ten cars to choose from.', 'R puts you back on the road.', 'Shift+Z lets the seasons cycle on their own.',
   'F opens photo mode.', 'Space is the handbrake. Slide it.', 'Side streets are open: turn off the main road and explore.', 'T changes the time of day.',
-  'M opens the menu, B shows the map.', 'G switches city: Los Angeles, Miami, Chicago, New York.', 'Landmarks are named as you pass them.'];
+  'M opens the menu. B opens the city map: click anywhere to set a destination.', 'G switches city: Los Angeles, Miami, Chicago, New York.', 'Landmarks are named as you pass them.'];
 let tipIdx = Math.floor(Math.random() * TIPS.length);
 const showTip = () => { const el = $('tip'); el.style.opacity = 0; setTimeout(() => { el.textContent = TIPS[tipIdx++ % TIPS.length]; el.style.opacity = 0.85; }, 400); };
 showTip();
@@ -2046,7 +2302,7 @@ function frame(now) {
   updateStreetLights();
   if (ready) updateSignals();
   audio.update(frozen ? 0 : car.v, frozen ? 0 : throttle, car.d > ROAD_EDGE + 0.3);
-  if (started) { updateHud(); mapTimer -= dt; if (settings.map && mapTimer <= 0 && !photo.on && !uiHidden) { mapTimer = 0.1; drawMap(); } }
+  if (started) { updateHud(); updateWaypoint(); mapTimer -= dt; if (settings.map && mapTimer <= 0 && !photo.on && !uiHidden) { mapTimer = 0.1; drawMap(); } }
   renderFrame();
   if (photo.save) {
     photo.save = false;
@@ -2060,8 +2316,8 @@ requestAnimationFrame(frame);
 
 // Hooks for the automated tests (tests/smoke.cjs)
 window.__game = {
-  car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
+  setBigMap, bigMap, setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
-  state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size }),
+  state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size }),
 };

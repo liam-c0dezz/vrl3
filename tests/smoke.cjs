@@ -166,18 +166,40 @@ async function run(browser, base, region, device) {
     const nan = await page.evaluate(() => Object.values(window.__game.car).some((v) => typeof v === 'number' && !Number.isFinite(v)));
     check(`${tag}: physics state stays finite`, !nan);
 
-    // pause menu
+    // pause menu: lives on M; Esc only closes it
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check(`${tag}: Esc does not open the menu`, !(await page.evaluate(() => window.__game.state().paused)));
+    await page.keyboard.press('KeyM');
     await page.waitForTimeout(500); // let the 0.2s fade finish
     const mo = await page.evaluate(() => { const b = document.getElementById('buttons'); return { st: window.__game.state(), shown: !b.classList.contains('hidden') && getComputedStyle(b).visibility !== 'hidden' }; });
-    check(`${tag}: Esc opens the pause menu`, mo.st.paused && mo.shown);
-    await page.keyboard.press('Escape');
-    check(`${tag}: Esc closes it again`, !(await page.evaluate(() => window.__game.state().paused)));
-    await page.keyboard.press('KeyM');
-    await page.waitForTimeout(400);
-    check(`${tag}: M opens the menu`, await page.evaluate(() => window.__game.state().paused && !document.getElementById('buttons').classList.contains('hidden')));
+    check(`${tag}: M opens the pause menu`, mo.st.paused && mo.shown);
     await page.keyboard.press('KeyM');
     check(`${tag}: M closes it`, !(await page.evaluate(() => window.__game.state().paused)));
+    await page.keyboard.press('KeyM');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape');
+    check(`${tag}: Esc closes it too`, !(await page.evaluate(() => window.__game.state().paused)));
+    // city map (B): opens paused, draws the city, a click sets a destination, B closes it
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(400);
+    const bm = await page.evaluate(() => {
+      const c = document.getElementById('bigmapCv'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let street = 0; for (let i = 0; i < d.length; i += 4 * 37) if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 230) street++;
+      return { st: window.__game.state(), shown: !document.getElementById('bigmap').classList.contains('hidden'), street: street / (d.length / (4 * 37)) };
+    });
+    check(`${tag}: B opens the city map, paused`, bm.st.bigMap && bm.st.paused && bm.shown);
+    check(`${tag}: the city map draws streets`, bm.street > 0.02, `${(bm.street * 100).toFixed(1)}% street pixels`);
+    const box = await page.evaluate(() => { const r = document.getElementById('bigmapCv').getBoundingClientRect(); return { x: r.left + r.width * 0.5 + 60, y: r.top + r.height * 0.35 }; });
+    await page.mouse.click(box.x, box.y);
+    const wp = await page.evaluate(() => window.__game.waypoint());
+    check(`${tag}: clicking the map sets a destination`, !!wp && Number.isFinite(wp.x) && Number.isFinite(wp.z));
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => ({ st: window.__game.state(), beacon: window.__game.beacon.visible, hud: !document.getElementById('wp').hidden && document.getElementById('wpDist').textContent }));
+    check(`${tag}: B closes it and the beacon + HUD distance show`, !after.st.bigMap && !after.st.paused && after.beacon && !!after.hud, after.hud);
+    await page.evaluate(() => window.__game.setWaypoint(null));
+
     // garage: ten cars, switching works
     await page.keyboard.press('KeyV');
     const g = await page.evaluate(() => ({ n: document.querySelectorAll('#gList button').length, open: window.__game.state().garage }));

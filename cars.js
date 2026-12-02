@@ -1,57 +1,55 @@
-// The car collection: nine original procedural supercars (four lofted Italian-style designs) plus one detailed glTF concept.
+// The car collection: nine original lofted supercars in the Italian idiom, plus one detailed glTF concept.
 // No real brands, badges or replicas. Every car exposes the same rig: { car, wheels, beam, R, camH, wheelBase, track }.
 import { GLTFLoader } from './vendor/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from './vendor/jsm/libs/meshopt_decoder.module.js';
 import { toCreasedNormals } from './vendor/jsm/utils/BufferGeometryUtils.js';
 
 // vmax in m/s, acc in m/s², grip = lateral g budget (m/s²), sound = [base Hz, range Hz, wave]
+// body keyframes [z, half-width, shoulder, centreline top, fender top], rear → front
+const ROSSO_BODY = [[-2.33, 0.70, 0.6, 0.72, 0.74], [-2.24, 0.86, 0.64, 0.8, 0.84], [-2.0, 0.95, 0.65, 0.87, 0.96], [-1.36, 0.99, 0.64, 0.92, 1.05], [-0.7, 0.94, 0.6, 0.93, 0.97],
+      [0.0, 0.91, 0.58, 0.86, 0.88], [0.7, 0.92, 0.57, 0.78, 0.84], [1.36, 0.965, 0.56, 0.71, 0.86], [1.9, 0.93, 0.52, 0.63, 0.75], [2.2, 0.83, 0.44, 0.53, 0.59], [2.33, 0.64, 0.36, 0.44, 0.46]];
+const SAETTA_BODY = [[-2.4, 0.84, 0.52, 0.68, 0.72], [-2.26, 0.95, 0.58, 0.78, 0.85], [-1.35, 1.015, 0.64, 0.9, 1.0], [-0.6, 0.96, 0.6, 0.9, 0.95], [0.3, 0.92, 0.56, 0.79, 0.83],
+      [1.35, 0.96, 0.55, 0.67, 0.79], [2.0, 0.92, 0.45, 0.55, 0.61], [2.4, 0.8, 0.29, 0.37, 0.39]];
+const SPIDER_BODY = [[-2.3, 0.72, 0.64, 0.8, 0.82], [-2.2, 0.88, 0.67, 0.88, 0.92], [-1.9, 0.96, 0.66, 0.92, 1.0], [-1.32, 0.99, 0.64, 0.93, 1.05], [-0.6, 0.95, 0.6, 0.9, 0.98],
+      [0.2, 0.92, 0.57, 0.8, 0.86], [0.9, 0.92, 0.56, 0.74, 0.82], [1.32, 0.95, 0.55, 0.69, 0.84], [1.85, 0.92, 0.5, 0.6, 0.72], [2.15, 0.82, 0.42, 0.5, 0.56], [2.3, 0.62, 0.34, 0.42, 0.44]];
+const FURIA_BODY = [[-2.27, 0.8, 0.52, 0.68, 0.72], [-2.14, 0.91, 0.58, 0.78, 0.84], [-1.31, 0.975, 0.63, 0.9, 0.98], [-0.6, 0.93, 0.59, 0.9, 0.94], [0.3, 0.89, 0.56, 0.79, 0.82],
+      [1.31, 0.93, 0.54, 0.67, 0.78], [1.9, 0.89, 0.45, 0.55, 0.6], [2.27, 0.77, 0.3, 0.37, 0.39]];
+// a body stretched to another length (sz) and height (sy)
+const keys = (b, sz, sy) => b.map(([z, hw, sh, top, fen]) => [z * sz, hw, sh * sy, top * sy, fen * sy]);
 export const CARS = [
   // Two families of original designs in the Italian supercar idiom (no real names, badges or replicas):
   // flowing 'curvy' front-engined and mid-engined berlinettas, and faceted 'angular' V12 wedges.
   { id: 'rosso', name: 'Rosso Dodici', klass: 'Front-mid V12 berlinetta · Italian-style', color: 0xb0090f, vmax: 75, acc: 10, grip: 11.5, sound: [46, 100, 'sawtooth'], camH: 1.06,
     loft: 'curvy', L: 4.66, W: 1.99, wb: 2.72, track: 0.85, R: 0.36, Wd: 0.31, clr: 0.12, rim: 'fivey', wing: 'lip',
-    body: [[-2.33, 0.70, 0.6, 0.72, 0.74], [-2.24, 0.86, 0.64, 0.8, 0.84], [-2.0, 0.95, 0.65, 0.87, 0.96], [-1.36, 0.99, 0.64, 0.92, 1.05], [-0.7, 0.94, 0.6, 0.93, 0.97],
-      [0.0, 0.91, 0.58, 0.86, 0.88], [0.7, 0.92, 0.57, 0.78, 0.84], [1.36, 0.965, 0.56, 0.71, 0.86], [1.9, 0.93, 0.52, 0.63, 0.75], [2.2, 0.83, 0.44, 0.53, 0.59], [2.33, 0.64, 0.36, 0.44, 0.46]],
+    body: ROSSO_BODY,
     cabin: [[-1.95, 0.6, 0.48, 0.9], [-1.3, 0.69, 0.52, 1.1], [-0.55, 0.74, 0.56, 1.23], [0.0, 0.76, 0.56, 1.25], [0.4, 0.76, 0.55, 1.17], [0.9, 0.76, 0.5, 0.86]] },
   { id: 'saetta', name: 'Saetta LP12', klass: 'V12 wedge · scissor doors', color: 0x4fa832, vmax: 78, acc: 10.8, grip: 12, sound: [50, 112, 'sawtooth'], camH: 1.0,
     loft: 'angular', L: 4.8, W: 2.03, wb: 2.7, track: 0.87, R: 0.37, Wd: 0.34, clr: 0.11, rim: 'ytwin', wing: 'none', louvres: true,
-    body: [[-2.4, 0.88, 0.54, 0.74, 0.78], [-2.26, 0.98, 0.6, 0.83, 0.9], [-1.35, 1.015, 0.64, 0.9, 1.0], [-0.6, 0.96, 0.6, 0.9, 0.95], [0.3, 0.92, 0.56, 0.79, 0.83],
-      [1.35, 0.96, 0.55, 0.67, 0.79], [2.0, 0.92, 0.45, 0.55, 0.61], [2.4, 0.8, 0.29, 0.37, 0.39]],
+    body: SAETTA_BODY,
     cabin: [[-1.75, 0.6, 0.44, 0.9], [-0.95, 0.68, 0.48, 1.05], [-0.15, 0.72, 0.5, 1.13], [0.45, 0.74, 0.48, 1.06], [1.3, 0.76, 0.42, 0.8]] },
   { id: 'spider', name: 'Rosso Spider', klass: 'Mid-engine V8 spider · Italian-style', color: 0xf2c430, vmax: 72, acc: 10.2, grip: 11.8, sound: [56, 118, 'sawtooth'], camH: 1.02,
     loft: 'curvy', open: true, screenZ: 0.95, L: 4.6, W: 1.98, wb: 2.65, track: 0.85, R: 0.355, Wd: 0.3, clr: 0.11, rim: 'fivey', wing: 'lip',
-    body: [[-2.3, 0.72, 0.64, 0.8, 0.82], [-2.2, 0.88, 0.67, 0.88, 0.92], [-1.9, 0.96, 0.66, 0.92, 1.0], [-1.32, 0.99, 0.64, 0.93, 1.05], [-0.6, 0.95, 0.6, 0.9, 0.98],
-      [0.2, 0.92, 0.57, 0.8, 0.86], [0.9, 0.92, 0.56, 0.74, 0.82], [1.32, 0.95, 0.55, 0.69, 0.84], [1.85, 0.92, 0.5, 0.6, 0.72], [2.15, 0.82, 0.42, 0.5, 0.56], [2.3, 0.62, 0.34, 0.42, 0.44]] },
+    body: SPIDER_BODY },
   { id: 'furia', name: 'Furia V10', klass: 'V10 wedge · track pack', color: 0xff7a00, vmax: 74, acc: 10.6, grip: 12.8, sound: [60, 130, 'sawtooth'], camH: 1.0,
     loft: 'angular', L: 4.55, W: 1.95, wb: 2.62, track: 0.84, R: 0.355, Wd: 0.32, clr: 0.11, rim: 'ytwin', wing: 'fixed', louvres: true, roofBlack: true,
-    body: [[-2.27, 0.84, 0.54, 0.74, 0.78], [-2.14, 0.94, 0.6, 0.83, 0.89], [-1.31, 0.975, 0.63, 0.9, 0.98], [-0.6, 0.93, 0.59, 0.9, 0.94], [0.3, 0.89, 0.56, 0.79, 0.82],
-      [1.31, 0.93, 0.54, 0.67, 0.78], [1.9, 0.89, 0.45, 0.55, 0.6], [2.27, 0.77, 0.3, 0.37, 0.39]],
+    body: FURIA_BODY,
     cabin: [[-1.65, 0.58, 0.42, 0.9], [-0.9, 0.66, 0.46, 1.05], [-0.15, 0.7, 0.48, 1.12], [0.45, 0.72, 0.46, 1.05], [1.25, 0.74, 0.4, 0.79]] },
-  { id: 'apex', name: 'Apex HX', klass: 'Hypercar', color: 0x1f6fff, vmax: 82, acc: 11.5, grip: 12.5, sound: [52, 120, 'sawtooth'], camH: 1.0,
-    L: 4.6, W: 2.02, wb: 2.75, track: 0.92, R: 0.36, Wd: 0.34, clr: 0.22,
-    top: [[-2.3, 0.5], [-2.36, 0.88], [-2.0, 0.96], [-1.2, 0.98], [0.9, 0.9], [2.15, 0.62], [2.32, 0.42]],
-    glass: [[-1.25, 0.95], [-0.6, 1.16], [0.25, 1.19], [0.95, 0.9]], roof: [[-0.62, 1.14], [-0.55, 1.18], [0.26, 1.21], [0.3, 1.17]],
-    wing: 'high', lights: 'strip', intakes: true, splitter: true, diffuser: true, exhaust: 'center', rim: 'turbine' },
-  { id: 'vector', name: 'Vector 84', klass: "'80s wedge", color: 0xf4f1ec, vmax: 64, acc: 8.4, grip: 9.5, sound: [42, 80, 'sawtooth'], camH: 1.12,
-    L: 4.5, W: 1.92, wb: 2.74, track: 0.88, R: 0.34, Wd: 0.3, clr: 0.26,
-    top: [[-2.22, 0.5], [-2.26, 0.84], [-1.95, 0.95], [-0.95, 0.97], [1.0, 0.95], [2.15, 0.72], [2.28, 0.5]],
-    glass: [[-1.0, 0.95], [-0.52, 1.22], [0.36, 1.25], [1.08, 0.95]], roof: [[-0.6, 1.21], [-0.52, 1.245], [0.36, 1.275], [0.42, 1.24]],
-    wing: 'lip', lights: 'pop', louvres: true, exhaust: 'twin', rim: 'star' },
-  { id: 'gran', name: 'Gran Corsa GT', klass: 'Grand tourer', color: 0x1a3b2e, vmax: 70, acc: 8.8, grip: 10, sound: [38, 82, 'sawtooth'], camH: 1.15,
-    L: 4.8, W: 1.95, wb: 2.9, track: 0.9, R: 0.37, Wd: 0.3, clr: 0.24,
-    top: [[-2.4, 0.5], [-2.42, 0.82], [-2.1, 0.9], [-1.2, 0.95], [0.4, 0.95], [1.9, 0.86], [2.38, 0.66], [2.42, 0.45]],
-    glass: [[-1.5, 0.93], [-0.7, 1.24], [0.15, 1.27], [0.75, 0.94]], roof: [[-0.8, 1.21], [-0.7, 1.26], [0.15, 1.29], [0.22, 1.25]],
-    wing: 'duck', lights: 'quad', exhaust: 'quad', rim: 'mesh', chrome: true },
-  { id: 'circuit', name: 'Circuit R', klass: 'Track car', color: 0xff6a00, vmax: 70, acc: 10.4, grip: 13.5, sound: [58, 130, 'square'], camH: 0.98,
-    L: 4.55, W: 2.05, wb: 2.7, track: 0.95, R: 0.35, Wd: 0.36, clr: 0.18,
-    top: [[-2.3, 0.45], [-2.32, 0.86], [-2.0, 0.92], [-1.0, 0.95], [0.8, 0.86], [2.2, 0.55], [2.3, 0.36]],
-    glass: [[-1.0, 0.93], [-0.45, 1.13], [0.3, 1.15], [0.9, 0.86]], roof: [[-0.5, 1.1], [-0.45, 1.14], [0.3, 1.17], [0.34, 1.13]],
-    wing: 'gt', lights: 'strip', intakes: true, splitter: true, canards: true, diffuser: true, exhaust: 'side', rim: 'center', stripes: true },
-  { id: 'volt', name: 'Volta E', klass: 'Electric hyper', color: 0xe8ecef, vmax: 76, acc: 13, grip: 11.5, sound: [120, 260, 'sine'], camH: 1.06,
-    L: 4.65, W: 1.98, wb: 2.85, track: 0.9, R: 0.36, Wd: 0.31, clr: 0.22,
-    top: [[-2.32, 0.5], [-2.34, 0.86], [-2.0, 0.97], [-1.1, 1.0], [0.8, 0.92], [2.1, 0.66], [2.32, 0.45]],
-    glass: [[-1.6, 0.97], [-0.8, 1.2], [0.3, 1.22], [1.0, 0.91]], roof: [[-0.9, 1.18], [-0.8, 1.21], [0.3, 1.24], [0.36, 1.2]],
-    wing: 'none', lights: 'bar', diffuser: true, exhaust: 'none', rim: 'aero' },
+  // the rest of the line-up, built from the same two families with their own proportions
+  { id: 'apex', name: 'Apex HX', klass: 'Mid-engine hypercar', color: 0x1f6fff, vmax: 82, acc: 11.5, grip: 12.5, sound: [52, 120, 'sawtooth'], camH: 1.0,
+    loft: 'curvy', L: 4.6, W: 2.02, wb: 2.75, track: 0.9, R: 0.36, Wd: 0.34, clr: 0.1, rim: 'ytwin', wing: 'fixed', roofBlack: true,
+    body: keys(SPIDER_BODY, 1, 0.97), cabin: [[-1.45, 0.58, 0.46, 0.88], [-0.8, 0.66, 0.52, 1.07], [-0.1, 0.72, 0.55, 1.17], [0.45, 0.73, 0.54, 1.15], [0.95, 0.72, 0.48, 0.92], [1.35, 0.7, 0.42, 0.8]] },
+  { id: 'vector', name: 'Vector 84', klass: "'80s V12 wedge", color: 0xf4f1ec, vmax: 64, acc: 8.4, grip: 9.5, sound: [42, 80, 'sawtooth'], camH: 1.08,
+    loft: 'angular', L: 4.5, W: 1.98, wb: 2.6, track: 0.85, R: 0.35, Wd: 0.3, clr: 0.13, rim: 'ytwin', wing: 'lip', louvres: true,
+    body: keys(SAETTA_BODY, 4.5 / 4.8, 1.02), cabin: [[-1.5, 0.6, 0.46, 0.92], [-0.8, 0.68, 0.5, 1.08], [-0.1, 0.72, 0.52, 1.15], [0.45, 0.74, 0.5, 1.08], [1.2, 0.76, 0.44, 0.82]] },
+  { id: 'gran', name: 'Gran Corsa GT', klass: 'Front-engine V12 grand tourer', color: 0x1a3b2e, vmax: 70, acc: 8.8, grip: 10, sound: [38, 82, 'sawtooth'], camH: 1.12,
+    loft: 'curvy', L: 4.85, W: 1.97, wb: 2.9, track: 0.85, R: 0.37, Wd: 0.3, clr: 0.13, rim: 'fivey', wing: 'lip',
+    body: keys(ROSSO_BODY, 4.85 / 4.66, 1.02), cabin: [[-2.0, 0.6, 0.48, 0.92], [-1.45, 0.69, 0.53, 1.13], [-0.75, 0.74, 0.56, 1.26], [-0.2, 0.76, 0.56, 1.28], [0.2, 0.76, 0.54, 1.2], [0.7, 0.76, 0.5, 0.9]] },
+  { id: 'circuit', name: 'Circuit R', klass: 'V10 track special', color: 0xff6a00, vmax: 70, acc: 10.4, grip: 13.5, sound: [58, 130, 'square'], camH: 0.98,
+    loft: 'angular', L: 4.6, W: 2.05, wb: 2.68, track: 0.89, R: 0.36, Wd: 0.36, clr: 0.09, rim: 'ytwin', wing: 'fixed', louvres: true, roofBlack: true,
+    body: keys(FURIA_BODY, 4.6 / 4.55, 0.97), cabin: [[-1.65, 0.58, 0.42, 0.88], [-0.9, 0.66, 0.46, 1.02], [-0.15, 0.7, 0.48, 1.09], [0.45, 0.72, 0.46, 1.02], [1.25, 0.74, 0.4, 0.78]] },
+  { id: 'volt', name: 'Volta E', klass: 'Electric hyper', color: 0xe8ecef, vmax: 76, acc: 13, grip: 11.5, sound: [120, 260, 'sine'], camH: 1.04,
+    loft: 'curvy', L: 4.65, W: 1.98, wb: 2.8, track: 0.86, R: 0.36, Wd: 0.31, clr: 0.11, rim: 'fivey', wing: 'none', exhaust: 'none',
+    body: keys(ROSSO_BODY, 1, 0.96), cabin: [[-1.7, 0.6, 0.46, 0.9], [-1.0, 0.68, 0.53, 1.12], [-0.3, 0.74, 0.56, 1.2], [0.3, 0.75, 0.55, 1.18], [0.85, 0.75, 0.5, 0.95], [1.25, 0.74, 0.44, 0.82]] },
   { id: 'aria', name: 'Aria Concept', klass: 'Design study · detailed model', model: 'assets/cars/hero.glb', color: 0xb8bcc4,
     vmax: 70, acc: 9.4, grip: 11, sound: [46, 96, 'sawtooth'], camH: 1.08, credit: 'Concept car model by Eric Chadwick (CC-BY 4.0), from a public-domain original' },
 ];
@@ -272,6 +270,15 @@ export function createCars(THREE, VM) {
       if (d < ar) { aY = Math.max(aY, R + Math.sqrt(ar * ar - d * d)); hw += 0.025 * Math.cos((d / ar) * Math.PI / 2); }
       else if (d < ar + 0.12) aY = Math.max(aY, clr + (R + 0.02 - clr) * (1 - (d - ar) / 0.12) * 0.25);
     }
+    // round the nose and tail in plan and profile, so the body ends in a curve instead of a wall
+    const zr = spec.body[0][0], zf = spec.body[spec.body.length - 1][0];
+    for (const [e, r, drop] of [[zf - z, ang ? 0.2 : 0.3, ang ? 0.05 : 0.1], [z - zr, ang ? 0.14 : 0.22, ang ? 0.03 : 0.07]]) {
+      if (e >= r) continue;
+      const t = 1 - e / r, k = ang ? 1 - t * 0.5 : Math.sqrt(1 - t * t);
+      hw *= ang ? 1 - 0.13 * t : 0.72 + 0.28 * k;
+      const d = drop * t * t;
+      top -= d; fen -= d * 1.2; sh -= d * 0.5;
+    }
     sh = Math.max(sh, aY + 0.06); fen = Math.max(fen, sh + 0.06); top = Math.max(top, clr + 0.12);
     const yb = Math.max(clr + 0.05, aY), xb = hw * 0.955;
     const pts = [[0, clr], [xi, clr], [xi, yb], [xb, yb]];
@@ -372,63 +379,92 @@ export function createCars(THREE, VM) {
     if (lod) {
       for (const x of [1, -1]) { add(new THREE.BoxGeometry(0.34, 0.05, 0.06), VM.head, x * sec(zf - 0.12).hw * 0.62, sec(zf - 0.12).sh + 0.04, zf - 0.1); add(new THREE.BoxGeometry(0.4, 0.05, 0.04), VM.tail, x * sec(zr + 0.06).hw * 0.6, sec(zr + 0.06).sh + 0.08, zr + 0.02); }
     } else {
-      // headlights
+      // a strip lying on the body skin between two lateral offsets, for lamps, vents and seams
+      const ribbon = (z0, z1, xin, xout, lift, mat, side, n = 14) => {
+        const pos = [], idx = [];
+        for (let k = 0; k <= n; k++) {
+          const z = z0 + (z1 - z0) * (k / n), a = xin(z), b = xout(z);
+          pos.push(side * a, topY(spec, z, a) + lift, z, side * b, topY(spec, z, b) + lift, z);
+          if (k < n) { const i = k * 2; if (side > 0) idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3); else idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
+        }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+        const m = add(g, mat); m.castShadow = false; return m;
+      };
+      // a flat panel on one side of the body (x = side * skin), outline given as [z, y] points (a fan from the first)
+      const sidePanel = (outline, mat, side, inset = 0.004) => {
+        const pos = [], idx = [];
+        for (const [z, y] of outline) pos.push(side * (sec(z).hw * (y < sec(z).sh ? 1 : 0.985) + inset), y, z);
+        for (let i = 1; i < outline.length - 1; i++) side > 0 ? idx.push(0, i, i + 1) : idx.push(0, i + 1, i);
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+        return add(g, mat);
+      };
+      // a flat panel across the nose or tail cap (z fixed), outline as [x, y]
+      const capPanel = (outline, mat, z, dir) => {
+        const shape = polyShape(outline), g = new THREE.ShapeGeometry(shape);
+        if (dir < 0) g.rotateY(Math.PI);
+        return add(g, mat, 0, 0, z);
+      };
+      const nose = sec(zf - 0.005), tail = sec(zr + 0.005);
       for (const x of [1, -1]) {
-        if (ang) { // Y-shaped running lights in an angular black housing
-          const z = zf - 0.34, s = sec(z), hx = s.hw * 0.66, y = topY(spec, z, hx) + 0.005;
-          add(new THREE.BoxGeometry(0.42, 0.02, 0.26), black, x * hx, y, z, -0.28, x * 0.25);
-          const yy = y + 0.012;
-          add(new THREE.BoxGeometry(0.22, 0.015, 0.025), VM.head, x * (hx - 0.05), yy, z + 0.05, -0.28, x * 0.25);
-          add(new THREE.BoxGeometry(0.16, 0.015, 0.025), VM.head, x * (hx + 0.1), yy, z - 0.02, -0.28, x * 0.9);
-          add(new THREE.BoxGeometry(0.16, 0.015, 0.025), VM.head, x * (hx + 0.1), yy, z + 0.1, -0.28, -x * 0.5);
-        } else { // long swept lamps along the front fenders
-          for (let k = 0; k < 3; k++) {
-            const z = zf - 0.2 - k * 0.15, s = sec(z), hx = s.hw * (0.78 - k * 0.04), y = topY(spec, z, hx) + 0.004;
-            const slope = Math.atan2(topY(spec, z + 0.05, hx) - topY(spec, z - 0.05, hx), 0.1);
-            add(new THREE.BoxGeometry(0.2, 0.025, 0.17), black, x * hx, y, z, -slope, x * 0.35);
-            add(new THREE.BoxGeometry(0.16, 0.012, 0.03), VM.head, x * hx, y + 0.014, z + 0.04, -slope, x * 0.35);
-          }
+        if (ang) { // slim Y-shaped running lights inside a black wedge housing on the bonnet edge
+          ribbon(zf - 0.62, zf - 0.16, (z) => sec(z).hw * 0.5, (z) => sec(z).hw * 0.82, 0.004, black, x, 8);
+          ribbon(zf - 0.5, zf - 0.22, (z) => sec(z).hw * 0.6, (z) => sec(z).hw * 0.64, 0.008, VM.head, x, 6);
+          ribbon(zf - 0.36, zf - 0.2, (z) => sec(z).hw * 0.64, (z) => sec(z).hw * 0.78, 0.008, VM.head, x, 4).scale.y = 1;
+          ribbon(zf - 0.6, zf - 0.5, (z) => sec(z).hw * 0.64, (z) => sec(z).hw * 0.76, 0.008, VM.head, x, 4);
+        } else { // one long swept lamp following the front fender, with an LED brow along its outer edge
+          ribbon(zf - 0.66, zf - 0.1, (z) => sec(z).hw * (0.5 + 0.18 * ((zf - z) / 0.56)), (z) => sec(z).hw * (0.8 + 0.06 * ((zf - z) / 0.56)), 0.005, black, x, 16);
+          ribbon(zf - 0.62, zf - 0.14, (z) => sec(z).hw * (0.76 + 0.06 * ((zf - z) / 0.48)), (z) => sec(z).hw * (0.79 + 0.06 * ((zf - z) / 0.48)), 0.009, VM.head, x, 14);
+          ribbon(zf - 0.4, zf - 0.18, (z) => sec(z).hw * 0.6, (z) => sec(z).hw * 0.68, 0.009, VM.chrome, x, 8);
         }
       }
-      // tail lights
-      const tz = zr + 0.05, ts = sec(tz + 0.04);
+      // nose: lower intake, splitter
       if (ang) {
-        add(new THREE.BoxGeometry(ts.hw * 1.6, 0.025, 0.02), VM.tail, 0, ts.sh + 0.1, tz - 0.01);
-        for (const x of [1, -1]) for (const [dx, rot] of [[0, 0.5], [0.12, -0.5], [0.06, Math.PI / 2]]) add(new THREE.BoxGeometry(0.2, 0.025, 0.02), VM.tail, x * (ts.hw * 0.72 + dx), ts.sh + 0.03, tz - 0.012, 0, 0, x * rot);
+        capPanel([[-nose.hw * 0.92, clr + 0.04], [nose.hw * 0.92, clr + 0.04], [nose.hw * 0.86, nose.sh - 0.02], [nose.hw * 0.5, clr + 0.15], [-nose.hw * 0.5, clr + 0.15], [-nose.hw * 0.86, nose.sh - 0.02]], black, zf + 0.004, 1);
       } else {
-        for (const x of [1, -1]) for (const f of [0.52, 0.8]) {
-          add(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 24).rotateX(Math.PI / 2), black, x * ts.hw * f, ts.sh + 0.07, tz - 0.01);
-          add(new THREE.TorusGeometry(0.058, 0.012, 6, 24), VM.tail, x * ts.hw * f, ts.sh + 0.07, tz - 0.04);
-        }
+        const pts = []; for (let i = 0; i <= 24; i++) { const t = (i / 24) * Math.PI * 2; pts.push([Math.cos(t) * nose.hw * 0.72, clr + 0.15 + Math.sin(t) * 0.075 * (Math.cos(t) > 0.85 || Math.cos(t) < -0.85 ? 0.7 : 1)]); }
+        capPanel(pts, black, zf + 0.004, 1);
+        for (const x of [-0.3, -0.15, 0, 0.15, 0.3]) add(new THREE.BoxGeometry(0.012, 0.12, 0.02), VM.chrome, x * nose.hw * 1.6, clr + 0.15, zf + 0.008);
       }
-      // grille, splitter and diffuser
-      const ns = sec(zf - 0.06);
-      add(new THREE.BoxGeometry(ns.hw * (ang ? 1.5 : 1.1), ang ? 0.12 : 0.1, 0.04), black, 0, clr + 0.14, zf - 0.04);
-      if (ang) for (const x of [1, -1]) add(new THREE.BoxGeometry(0.34, 0.16, 0.04), black, x * ns.hw * 0.7, clr + 0.16, zf - 0.1, 0, x * 0.35, 0);
-      add(new THREE.BoxGeometry(ns.hw * 1.9, 0.025, 0.24), carbon, 0, clr + 0.02, zf - 0.08);
-      for (let k = -3; k <= 3; k++) add(new THREE.BoxGeometry(0.016, 0.09, 0.36), carbon, k * 0.2, clr + 0.02, zr + 0.2);
-      if (ang) add(new THREE.BoxGeometry(ts.hw * 1.72, ts.sh - clr - 0.04, 0.03), black, 0, (ts.sh + clr) / 2 - 0.01, zr + 0.015); // the full-width rear grille
-      else add(new THREE.BoxGeometry(ts.hw * 1.5, 0.16, 0.03), black, 0, clr + 0.1, zr + 0.02);
-      // exhausts
-      if (ang) { for (const x of [-0.09, 0.09]) add(new THREE.CylinderGeometry(0.075, 0.075, 0.16, 6).rotateX(Math.PI / 2).rotateZ(Math.PI / 6), VM.chrome, x, ts.sh - 0.08, zr); }
-      else for (const x of [1, -1]) for (const dx of [0.24, 0.42]) add(new THREE.CylinderGeometry(0.048, 0.048, 0.14, 18).rotateX(Math.PI / 2), VM.chrome, x * dx, clr + 0.16, zr + 0.03);
-      // side intakes / vents and door shut lines
-      for (const x of [1, -1]) {
-        const iz = rz + R + 0.45, is = sec(iz);
-        if (ang) {
-          add(new THREE.BoxGeometry(0.02, 0.2, 0.56), black, x * (is.hw - 0.002), clr + 0.44, iz, -0.36, 0, 0); // the slanted side intake
-          add(new THREE.BoxGeometry(0.02, 0.04, 0.5), carbon, x * (is.hw + 0.006), clr + 0.3, iz - 0.04);
-        } else {
-          const vz = fz - R - 0.2, vs = sec(vz);
-          for (const dy of [0, -0.06]) add(new THREE.BoxGeometry(0.01, 0.025, 0.3), black, x * (vs.hw + 0.002), vs.sh - 0.06 + dy, vz - 0.05, 0.25, 0, 0); // gills behind the front wheel
+      add(new THREE.BoxGeometry(nose.hw * 2.05, 0.022, 0.2), carbon, 0, clr + 0.01, zf - 0.05);
+      // tail: lights, the black diffuser band, exhausts
+      const tzc = zr - 0.004;
+      if (ang) {
+        capPanel([[-tail.hw * 0.96, clr + 0.02], [tail.hw * 0.96, clr + 0.02], [tail.hw * 0.94, tail.sh - 0.02], [-tail.hw * 0.94, tail.sh - 0.02]], black, tzc, -1);
+        for (let k = 0; k < 4; k++) add(new THREE.BoxGeometry(tail.hw * 1.8, 0.012, 0.03), carbon, 0, clr + 0.12 + k * 0.08, zr - 0.01);
+        add(new THREE.BoxGeometry(tail.hw * 1.5, 0.022, 0.02), VM.tail, 0, tail.sh + 0.04, zr - 0.006);
+        for (const x of [1, -1]) for (const [dx, dy, rot] of [[0, 0.04, 0.5], [0.14, 0.04, -0.5], [0.07, -0.04, Math.PI / 2]]) add(new THREE.BoxGeometry(0.22, 0.03, 0.02), VM.tail, x * (tail.hw * 0.7 + dx), tail.sh + dy, zr - 0.01, 0, 0, x * rot);
+        for (const x of [-0.1, 0.1]) add(new THREE.CylinderGeometry(0.08, 0.08, 0.16, 6).rotateX(Math.PI / 2).rotateZ(Math.PI / 6), VM.chrome, x, tail.sh - 0.1, zr - 0.02);
+      } else {
+        capPanel([[-tail.hw * 0.9, clr + 0.01], [tail.hw * 0.9, clr + 0.01], [tail.hw * 0.84, clr + 0.24], [-tail.hw * 0.84, clr + 0.24]], black, tzc, -1);
+        for (let k = -3; k <= 3; k++) add(new THREE.BoxGeometry(0.016, 0.12, 0.34), carbon, k * 0.2, clr + 0.06, zr + 0.14);
+        for (const x of [1, -1]) for (const f of [0.5, 0.78]) {
+          add(new THREE.CylinderGeometry(0.085, 0.085, 0.04, 28).rotateX(Math.PI / 2), black, x * tail.hw * f, tail.sh + 0.08, zr - 0.006);
+          add(new THREE.TorusGeometry(0.066, 0.016, 8, 28), VM.tail, x * tail.hw * f, tail.sh + 0.08, zr - 0.03);
         }
-        const dz = 0.15, ds = sec(dz);
-        add(new THREE.BoxGeometry(0.004, ds.sh - clr - 0.12, 0.008), black, x * (ds.hw + 0.002), clr + 0.12 + (ds.sh - clr - 0.12) / 2 - 0.0, 0.92);
-        add(new THREE.BoxGeometry(0.004, ds.sh - clr - 0.12, 0.008), black, x * (ds.hw + 0.002), clr + 0.12 + (ds.sh - clr - 0.12) / 2, -0.55);
-        // mirrors on slim stalks
-        const mz = (spec.cabin ? spec.cabin[spec.cabin.length - 1][0] : 1) - 0.32, my = topY(spec, mz, sec(mz).hw * 0.85) + 0.14;
-        add(new THREE.BoxGeometry(0.03, 0.03, 0.14), black, x * (sec(mz).hw - 0.02), my - 0.06, mz);
-        add(new THREE.BoxGeometry(0.16, 0.09, 0.12), paint, x * (sec(mz).hw + 0.08), my, mz - 0.02);
+        if (spec.exhaust !== 'none') for (const x of [1, -1]) for (const dx of [0.24, 0.4]) add(new THREE.CylinderGeometry(0.05, 0.05, 0.14, 18).rotateX(Math.PI / 2), VM.chrome, x * dx, clr + 0.13, zr - 0.02);
+      }
+      // sides: dark sills, intakes or gills, door shut lines, mirrors
+      for (const x of [1, -1]) {
+        const s0 = rz + R + 0.12, s1 = fz - R - 0.12, sm = sec((s0 + s1) / 2);
+        add(new THREE.BoxGeometry(0.05, 0.1, s1 - s0), ang ? carbon : black, x * (sm.hw * 0.955 + 0.012), clr + 0.06, (s0 + s1) / 2);
+        if (ang) { // the big scoop ahead of the rear wheel: vertical rear edge, top along the shoulder, slanted front edge
+          const zA = rz + R + 0.1, top = Math.min(sec(zA).sh, sec(zA + 1).sh) - 0.03;
+          sidePanel([[zA, clr + 0.16], [zA, top], [zA + 1.05, top], [zA + 0.25, clr + 0.16]], black, x);
+          sidePanel([[zA + 0.02, top - 0.02], [zA + 0.95, top - 0.02], [zA + 0.95, top - 0.05], [zA + 0.02, top - 0.05]], carbon, x, 0.008);
+          sidePanel([[fz + R + 0.15, clr + 0.08], [fz + R + 0.15, sec(fz + R + 0.15).sh - 0.08], [fz + R + 0.3, clr + 0.08]], black, x); // the vent behind the front bumper
+        } else {
+          const vz = fz - R - 0.16;
+          for (const dy of [0, -0.07, -0.14]) sidePanel([[vz, sec(vz).sh - 0.08 + dy], [vz - 0.34, sec(vz).sh - 0.1 + dy], [vz - 0.34, sec(vz).sh - 0.12 + dy], [vz, sec(vz).sh - 0.1 + dy]], black, x);
+          sidePanel([[rz + R + 0.14, clr + 0.18], [rz + R + 0.14, sec(rz + R + 0.14).sh - 0.04], [rz + R + 0.5, sec(rz + R + 0.5).sh - 0.08], [rz + R + 0.5, clr + 0.18]], black, x).visible = !!spec.open; // the spider's flank intake
+        }
+        for (const dz of [0.92, -0.55]) { const ds = sec(dz); add(new THREE.BoxGeometry(0.004, ds.sh - clr - 0.14, 0.008), black, x * (ds.hw + 0.002), clr + 0.14 + (ds.sh - clr - 0.14) / 2, dz); }
+        // mirror: a slim stalk from the door top to a teardrop housing
+        const mz = (spec.cabin ? spec.cabin[spec.cabin.length - 1][0] : spec.screenZ || 1) - 0.36, ms = sec(mz), mx = ms.hw * 0.9, my = topY(spec, mz, mx);
+        const stalk = add(new THREE.BoxGeometry(0.16, 0.022, 0.05), black, x * (mx + 0.05), my + 0.06, mz, 0, 0, x * 0.5);
+        stalk.castShadow = false;
+        const hs = add(new THREE.SphereGeometry(1, 16, 10), ang ? carbon : paint, x * (mx + 0.15), my + 0.13, mz - 0.01);
+        hs.scale.set(0.11, 0.055, 0.075);
+        const face = add(new THREE.CircleGeometry(1, 16), VM.glass, x * (mx + 0.15), my + 0.13, mz - 0.075, 0, Math.PI, 0); face.scale.set(0.095, 0.045, 1);
       }
       // engine-cover louvres, spoilers and wings
       if (spec.louvres) for (let k = 0; k < 6; k++) { const z = zr + 0.55 + k * 0.11; add(new THREE.BoxGeometry(0.9, 0.02, 0.05), black, 0, topY(spec, z, 0) + 0.012, z, -0.15); }
