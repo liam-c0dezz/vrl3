@@ -25,9 +25,12 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 
 ## Open world
 
-- **City map (B):** a full-screen map of the city: the street grid in every direction, built-up blocks, parks, water, every landmark by name, traffic and police. Drag to pan, scroll (or + / −) to zoom. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
+- **A real city in every region:** about 31–36 km² of drivable land (12–14 square miles) around the start, laid out in two dimensions: downtown cores, midtown, neighbourhoods, industrial districts, beaches, hills and parks. Each city has its own layout: the LA River channel and a reservoir in Los Angeles; Biscayne Bay and the Miami River; the Chicago River and its branches; Manhattan's long blocks with the Hudson and the East River in New York.
+- **Streets:** arterial avenues with planted medians, four-lane and two-lane local streets with parking, and bridges over all the water. Every street has a name, and the signs at each corner match the map. Junctions get zebras, stop lines and either signals or stop signs.
+- **Lots:** buildings with a skyline that rises toward each core, plazas with fountains, striped parking lots, gas stations, warehouses and parks. Parked cars, pumps, bridge rails and piers are solid.
+- **City map (B):** a full-screen map that zooms from single buildings out to the whole region, about 21 km across: districts by colour and name, street names, parks, water, bridges, every landmark, traffic and police. It's drawn from cached tiles at eight zoom levels, so it stays fast. Drag or use the arrow keys to pan, scroll or pinch to zoom toward the cursor, 0 fits the whole city, L shows the legend; a compass and a metric/imperial scale bar sit in the corners. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
 - **Destinations:** a tall orange beacon marks the spot over the rooftops, the minimap pins it (on the rim when it's off the map), and the HUD shows its name, distance and a direction arrow. Reach it and the destination clears.
-- **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the back streets, parks and landmarks.
+- **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the streets, parks and landmarks. O (or a tap) switches its range between 420 m, 1.2 km and 3 km, and the street you're on is named under it.
 - **The main street** is a four-lane boulevard, two lanes each way, with dashed lane lines and a signal over every lane.
 - **Side streets** at every intersection lead into a grid of real four-lane back streets, every 64 m, with centre and edge lines and zebra crossings at each corner. You can leave the main road and explore. Buildings are solid.
 - **Traffic** fills all four lanes of the boulevard. It follows the car ahead and stops at red lights. Signals cycle green, yellow, red.
@@ -97,6 +100,7 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 ## Driving and engine
 
 - **Physics:** fixed 120 Hz steps with interpolated rendering, real velocity and grip, a handbrake slide, and sprung body pitch and roll.
+- **Solid cars:** every car (yours, traffic, back-street cars, police) is a rigid box sized from its body. Contacts are solved with impulses (some bounce, some friction), so cars push each other apart, spin from off-centre hits and never overlap. Hard hits knock other cars loose; they slide to a stop, then rejoin traffic or stall. Buildings, parked cars and street solids are boxes too. Car bodies never bend or change shape.
 - **Camera:** follows on springs.
 - **World generation** runs in a Web Worker and is uploaded in small pieces each frame.
 - **Resolution** adjusts automatically on slower machines.
@@ -119,6 +123,7 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 | F | Photo mode (Enter saves a PNG) |
 | L / J | Headlights / horn |
 | B / Shift+B | City map (click to set a destination) / minimap on or off |
+| O | Minimap range: 420 m, 1.2 km, 3 km |
 | Q / Shift+V | Radio / all sound |
 | G / N | Next city (LA, Miami, Chicago, New York) / new road |
 | M | Menu (Esc closes it) |
@@ -148,12 +153,15 @@ Links can also use `#sf` or `#sf-1234`.
 
 ## Tests
 
+`tests/opentest.mjs <region>` checks the open-world city in Node in under a minute: land area over 26 km², streets and buildings in nearly every chunk, every street reachable from the start, bridges over every water feature, per-chunk time and triangle budgets, determinism, and that the road outside the city is unchanged.
+
 `tests/smoke.cjs` runs both regions on a desktop viewport and a mobile (touch) viewport in headless Chromium. It checks:
 
 - **World:** it builds in the worker; traffic, pedestrians and signals are present; auto-drive stays in lane.
 - **Open world:** the main street has four lanes and traffic in both its inner and outer lanes; cars drive the four-lane back-street grid; pedestrians fall over when hit; landmarks are placed and clear their ground.
 - **Cities:** LA and Miami run on desktop and phone layouts; Chicago and New York on desktop.
-- **Map and looks:** the minimap renders; B opens the city map paused with streets drawn, a click sets a destination, and closing it shows the beacon and the HUD distance; looks and cameras switch.
+- **Solid cars:** head-on and off-centre hits with traffic leave no overlap and spin both cars; traffic never overlaps traffic; car corners never enter buildings; police catch the player without overlapping; car meshes never change shape; physics stays under budget.
+- **Map and looks:** the minimap renders and its range cycles; the city map spans the whole region with district colours, street names and buildings at street level, and zooms toward the cursor; B opens the city map paused with streets drawn, a click sets a destination, and closing it shows the beacon and the HUD distance; looks and cameras switch.
 - **Driving:** cruise control, steering takeover, braking and the handbrake; R returns to the road; physics stays finite.
 - **Seasons:** all four cycle.
 - **Menus and modes:**
@@ -179,7 +187,7 @@ The first runs everything; the second runs one region on one device.
 
 | File | What it holds |
 | --- | --- |
-| `world.js` | Noise, terrain, districts, the endless road and its queries. Shared by the main thread and the worker. |
+| `world.js` | Noise, terrain, the city layout (districts, water, bridges, streets and their names), the endless road and its queries. Shared by the main thread and the worker. |
 | `gen.js` | Geometry for terrain, plants, buildings, sidewalks, street furniture and building footprints. |
 | `gen-worker.js` | Runs `gen.js` in a background thread. |
 | `cars.js` | The ten cars: the lofted car builder (two families of details) and the glTF loader. |

@@ -2120,7 +2120,7 @@ const MAP_ART = '#f2c45a', MAP_CASE = 'rgba(40,32,50,.55)';
 
 // ---- the LOD tile cache shared by the city map and the minimap. Tiles are 256 px, north-up, +x drawn LEFT.
 const lineAt = (kind, idx, x, z) => (world.lineInfoAt ? world.lineInfoAt(kind, idx, x, z) : world.lineInfo(kind, idx)); // street profile at a point (legacy outside the box)
-const LV = [4, 2, 1, 0.5, 0.25, 0.125, 0.0625, 0.03125], TILE = 256, TILE_MAX = MOBILE ? 64 : 160;
+const LV = [4, 2, 1, 0.5, 0.25, 0.125, 0.0625, 0.03125], TILE = 256, TILE_MAX = MOBILE ? 64 : 110;
 const tiles = new Map(), bakeQueue = new Map();
 let useClock = 0;
 const mapStat = { lastMs: 0, bakeMs: 0, baked: 0, miniMs: 0, labels: { streets: 0, districts: 0 } };
@@ -2217,7 +2217,8 @@ function bakeTile(z, tx, tz) {
   }
   const ms = performance.now() - t0;
   mapStat.bakeMs = lerp(mapStat.bakeMs, ms, 0.2); mapStat.baked++;
-  return { cv, used: ++useClock, z, nb };
+  const mb = world.mapBounds(), keep = z >= 6 && x1 > mb.x0 && x0 < mb.x1 && z1 > mb.z0 && z0 < mb.z1; // the region overview stays; overview tiles the minimap bakes far down the road do not
+  return { cv, used: ++useClock, z, nb, keep };
 }
 function wantTile(z, tx, tz, pri) {
   const key = tKey(z, tx, tz);
@@ -2227,7 +2228,7 @@ function wantTile(z, tx, tz, pri) {
 }
 function evictTiles() {
   if (tiles.size <= TILE_MAX) return;
-  const arr = [...tiles.entries()].filter(([, t]) => t.z < 6).sort((a, b) => a[1].used - b[1].used); // the region overview is never evicted
+  const arr = [...tiles.entries()].filter(([, t]) => !t.keep).sort((a, b) => a[1].used - b[1].used); // the region overview is never evicted
   for (let i = 0; i < arr.length && tiles.size > TILE_MAX; i++) tiles.delete(arr[i][0]);
 }
 function pumpBakes(budgetMs) {
@@ -2405,7 +2406,7 @@ function mapIdle() {
   syncRoadLine();
   const mb = world.mapBounds();
   if (road.zs[road.nFinal - 1] < mb.z1 + 200 && (idleTick & 3) === 0) world.ensureRoadZ(Math.min(mb.z1 + 200, road.zs[road.nFinal - 1] + 250)); // the boulevard grows across the map in slices
-  if ((idleTick++ & 1) === 0 && bakeQueue.size) pumpBakes(2);
+  if ((idleTick++ & (MOBILE ? 3 : 1)) === 0 && bakeQueue.size) pumpBakes(2); // phones bake background map tiles every 4th frame
   else if ((idleTick & 31) === 0) { // queue the region overview (z 7 and 6) so the first zoom-out is never empty
     for (const z of [7, 6]) { const span = TILE / LV[z]; for (let tx = Math.floor(mb.x0 / span); tx <= Math.floor(mb.x1 / span); tx++) for (let tz = Math.floor(mb.z0 / span); tz <= Math.floor(mb.z1 / span); tz++) wantTile(z, tx, tz, 2e5 + z); }
   }
@@ -2633,6 +2634,7 @@ function setBigMap(on) {
   if (on === bigMap.open) return;
   bigMap.open = on; paused = on || menuOpen; ui.paused.classList.toggle('hidden', !paused);
   bigMap.keys.clear();
+  if (!on) bakeQueue.clear(); // tiles still queued for the closed map would otherwise bake (up to ~20 ms each) while driving; the minimap re-queues its own
   if (on) {
     setMenu(false); paused = true; bigMap.cx = R.x; bigMap.cz = R.z;
     bigMap.scale = bigMap.target = bigMap.scale || 0.35;

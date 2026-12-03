@@ -921,7 +921,8 @@ export function createGen(THREE, seed, region) {
   function cityNode(G, rr, cx, cz) {
     const X = cx * CHUNK, Z = cz * CHUNK;
     const arms = [[0, 1, W.edgeOn(0, cx, cz)], [0, -1, W.edgeOn(0, cx, cz - 1)], [1, 0, W.edgeOn(1, cx, cz)], [-1, 0, W.edgeOn(1, cx - 1, cz)]].filter((a) => a[2]);
-    if (arms.length < 2 || roadD(X, Z) < 30 || W.bridgeAt(X, Z) !== null) return;
+    // a real junction only: a street straight through a lattice point (NY's 64 m z-lines between 256 m avenues) has no crossing
+    if (arms.length < 2 || !arms.some((a) => a[0] === 0) || !arms.some((a) => a[0] !== 0) || roadD(X, Z) < 30 || W.bridgeAt(X, Z) !== null) return;
     const ix = infoOf(0, cx, X, Z + 1), iz = infoOf(1, cz, X + 1, Z), hx = ix.street ? ix.half : K.GRID_HALF, hz = iz.street ? iz.half : K.GRID_HALF;
     const y0 = streetY(X, Z);
     for (const [ux, uz] of arms) {
