@@ -1471,6 +1471,7 @@ function gridDrive(c, dt) { // follow the lane with a bicycle model: the car tur
   c.v = Math.max(0, c.v + clamp(c.want - c.v, -8 * dt, 2.5 * dt));
   let L = c.leg, sCur = (c.x - L.x0) * L.dx + (c.z - L.z0) * L.dz;
   if (sCur >= L.len && c.next) { c.leg = L = c.next; c.next = null; c.li = Math.min(c.li, L.lanes.length - 1); sCur = (c.x - L.x0) * L.dx + (c.z - L.z0) * L.dz; c.v0 = L.v0 * c.vk; }
+  c.lo = laneOff(L, c.li); // this car's lane offset from the street's centre line
   const look = 4 + c.v * 0.45, sa = sCur + look;
   const [tx, tz] = sa <= L.len || !c.next ? legPoint(L, Math.min(sa, L.len + 4), c.li) : legPoint(c.next, sa - L.len, c.li);
   const err = wrapAngle(Math.atan2(tx - c.x, tz - c.z) - c.h), lim = Math.max(0.3, c.v) * Math.tan(0.5) / 2.7 * dt;
@@ -1652,12 +1653,26 @@ function spawnCop() {
   const rig = copPool.find((r) => !chase.cops.some((c) => c.rig === r));
   if (!rig) return;
   let k = chase.cops.length, p = null;
+  const sp = car.d > 12 && world.nearestStreetPoint ? world.nearestStreetPoint(car.x, car.z) : null;
+  const offRoad = sp && Math.hypot(sp.x - car.x, sp.z - car.z) < 15;
   for (let tries = 0; tries < 8; tries++) { // a free spot on the road behind the player
+    if (offRoad) { // in the open city: along the player's street, behind them if possible, facing them
+      const ax = Math.sin(sp.h), az = Math.cos(sp.h), back = (Math.sin(car.h) * ax + Math.cos(car.h) * az) >= 0 ? -1 : 1;
+      const d = (50 + k * 18 + (tries >> 1) * 14) * (tries % 2 ? -back : back), cx = sp.x + ax * d, cz = sp.z + az * d;
+      const q = world.nearestStreetPoint(cx, cz);
+      if (!q || Math.hypot(q.x - cx, q.z - cz) > 6) continue;
+      if (spotClear(q.x, q.z, 7)) { p = { x: q.x, z: q.z, h: Math.atan2(car.x - q.x, car.z - q.z) }; break; }
+      continue;
+    }
     const q = roadPoint(Math.max(20, car.s - 80 - k * 22 - tries * 14), (k % 2 ? -1 : 1) * LANE);
     if (spotClear(q.x, q.z, 7)) { p = q; break; }
   }
+  for (let tries = 0; !p && offRoad && tries < 8; tries++) { // no room on the street: come from the boulevard
+    const q = roadPoint(Math.max(20, car.s - 80 - k * 22 - tries * 14), (k % 2 ? -1 : 1) * LANE);
+    if (spotClear(q.x, q.z, 7)) p = q;
+  }
   if (!p) return;
-  const c = { rig, x: p.x, z: p.z, h: p.h, v: Math.max(18, Math.hypot(car.vx, car.vz)), hit: 0, want: 0, tx: p.x, tz: p.z };
+  const c = { rig, x: p.x, z: p.z, h: p.h, v: Math.max(offRoad ? 10 : 18, Math.hypot(car.vx, car.vz)), hit: 0, want: 0, tx: p.x, tz: p.z, best: Infinity, stuckT: 0 };
   initBody(c, 'cop', rig.mesh, 1800);
   c.vx = Math.sin(c.h) * c.v; c.vz = Math.cos(c.h) * c.v;
   chase.cops.push(c);
@@ -1687,6 +1702,16 @@ function updateChase(dt) {
     const ahead = Math.min(1.2, Math.hypot(car.x - c.x, car.z - c.z) / 40);
     c.tx = car.x + car.vx * 0.5 * ahead; c.tz = car.z + car.vz * 0.5 * ahead;
     const dist = Math.hypot(c.tx - c.x, c.tz - c.z);
+    { // go round a car that sits between the cruiser and the player (a queue behind a stopped player)
+      const fx = Math.sin(c.h), fz = Math.cos(c.h);
+      let blk = null, ba = Infinity;
+      for (const o of allNpcs()) {
+        if (o === c) continue;
+        const rx = o.x - c.x, rz = o.z - c.z, al = rx * fx + rz * fz, la = rx * fz - rz * fx;
+        if (al > 0 && al < 22 && al < dist - 4 && Math.abs(la) < 3.2 && al < ba) { ba = al; blk = la; }
+      }
+      if (blk !== null) { const sd = blk >= 0 ? -1 : 1; c.tx = c.x + fx * 14 + fz * sd * 4.5; c.tz = c.z + fz * 14 - fx * sd * 4.5; }
+    }
     c.want = dist > 30 ? Math.min(60, pv + 14) : Math.min(60, pv + 4);
     c.act = (c.x - car.x) ** 2 + (c.z - car.z) ** 2 < ACTIVE_R * ACTIVE_R;
     if (!c.act) { copStep(c, dt); c.px = c.x; c.pz = c.z; c.ph = c.h; } // far behind: kinematic catch-up
@@ -1695,8 +1720,11 @@ function updateChase(dt) {
     const flash = Math.floor(simT * 6) % 2 === 0;
     c.rig.red.material = flash ? copRed : copBlue; c.rig.blue.material = flash ? copBlue : copRed;
     const gd = Math.hypot(c.x - car.x, c.z - car.z);
+    if (gd < c.best - 2 || gd < 12) { c.best = gd; c.stuckT = 0; } else c.stuckT += dt;
     if (gd < minD) { minD = gd; nearest = c; }
   }
+  const stuck = chase.cops.find((c) => c.stuckT > 6); // wedged on a building or lost the player: take it off and send a fresh one
+  if (stuck) { stuck.rig.mesh.visible = false; chase.cops.splice(chase.cops.indexOf(stuck), 1); spawnCop(); }
   if (nearest) {
     const f = Math.floor(simT * 6) % 2;
     copLights[0].position.set(nearest.x + 0.3, groundAt(nearest.x, nearest.z) + 2, nearest.z); copLights[0].intensity = f ? 30 : 4;
@@ -3097,6 +3125,7 @@ requestAnimationFrame(frame);
 // Hooks for the automated tests (tests/smoke.cjs)
 window.__game = {
   setBigMap, bigMap, mapZoom: (s, ax, ay, instant) => mapZoom(s, ax, ay, instant), mapPan: (dx, dz) => { bigMap.cx += dx; bigMap.cz += dz; clampView(); bigMap.dirty = true; }, mapView, mapFit: () => mapFit(),
+  footHot: () => { let best = null, n = 0; for (const [k, f] of footCache) if (f.length > n) { n = f.length; best = { x: f[0], z: f[1], n: f.length / 5 }; } return best; }, // a cached chunk with the most buildings
   mapStats: () => ({ tiles: tiles.size, queue: bakeQueue.size, lastMs: mapStat.lastMs, bakeMs: mapStat.bakeMs, miniMs: mapStat.miniMs, scale: bigMap.scale, target: bigMap.target, labels: { ...mapStat.labels }, feet: footCache.size, bldg: [...tiles.values()].reduce((a, t) => a + (t.z <= 1 ? t.nb : 0), 0) }),
   drawBigMap, drawMap, cycleMapRange, settings, screenToWorld: (x, y) => screenToWorld(x, y), setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },

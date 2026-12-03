@@ -164,6 +164,9 @@ async function physicsChecks(page, tag) {
 }
 async function newChecks(page, tag, mobile) {
   await page.addScriptTag({ content: SAT_SRC });
+  await page.evaluate(() => { const g = window.__game; g.start(); g.setChase(false); g.setAuto(true); if (g.state().bigMap) g.setBigMap(false); }); // after a reload the drive has not been started
+  await waitFrames(page, 3);
+  const r0 = await page.evaluate(() => window.__game.state().mapRange);
   const theme = await page.evaluate(() => window.__game.mapTheme.bg);
   // T12 minimap: O cycles 420 → 1200 → 3000 → 420; each range draws and stays cheap
   const ranges = [];
@@ -174,7 +177,8 @@ async function newChecks(page, tag, mobile) {
     ranges.push(r);
     await page.screenshot({ path: path.join(OUT, `${tag}-minimap-${r.range}.png`) });
   }
-  check(`${tag}: O cycles the minimap range`, ranges.map((r) => r.range).join(',') === '1200,3000,420', ranges.map((r) => r.range).join(' → '));
+  const RANGES = [420, 1200, 3000], want = [1, 2, 3].map((k) => RANGES[(RANGES.indexOf(r0) + k) % 3]).join(',');
+  check(`${tag}: O cycles the minimap range (420 → 1200 → 3000)`, ranges.map((r) => r.range).join(',') === want, r0 + ' → ' + ranges.map((r) => r.range).join(' → '));
   check(`${tag}: minimap renders at every range, cheaply`, ranges.every((r) => r.ink > 0.5 && r.ms < 4), ranges.map((r) => `${r.range}: ${(r.ink * 100).toFixed(0)}% ${r.ms.toFixed(2)} ms`).join(', '));
   await waitFrames(page, 12);
   const strip = await page.evaluate(() => document.getElementById('mapStreet').textContent);
@@ -243,7 +247,7 @@ async function newChecks(page, tag, mobile) {
   check(`${tag}: the city map shows the whole region (≥ 20 km)`, span >= 20000 && reg.contains && reg.mb.x1 - reg.mb.x0 >= 20000 && reg.mb.z1 - reg.mb.z0 >= 20000, `${(span / 1000).toFixed(1)} km view; city box ${((reg.b.x1 - reg.b.x0) / 1000).toFixed(1)} × ${((reg.b.z1 - reg.b.z0) / 1000).toFixed(1)} km fits`);
   check(`${tag}: region map is filled with districts`, inkR.ink >= 0.4 && inkR.colours >= 4, `${(inkR.ink * 100).toFixed(0)}% ink, ${inkR.colours} colours`);
   // T10 street level: names, buildings, cached draw cost, cold zoom, zoom to the cursor, keyboard pan, fit
-  await page.evaluate((p) => { const g = window.__game; g.bigMap.cx = p ? p.x : g.car.x; g.bigMap.cz = p ? p.z : g.car.z; g.mapZoom(3, undefined, undefined, true); g.drawBigMap(); }, pois.core);
+  await page.evaluate((p) => { const g = window.__game, h = g.footHot() || p; g.bigMap.cx = h ? h.x : g.car.x; g.bigMap.cz = h ? h.z : g.car.z; g.mapZoom(3, undefined, undefined, true); g.drawBigMap(); }, pois.core); // centre on buildings we have seen
   await waitFrames(page, 2); // downtown, visited above
   await page.waitForFunction(() => window.__game.mapStats().queue === 0, null, { timeout: 300000 }).catch(() => {});
   const street = await page.evaluate(() => { const g = window.__game; g.drawBigMap(); return g.mapStats(); });
