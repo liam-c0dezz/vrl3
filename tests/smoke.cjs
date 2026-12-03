@@ -118,14 +118,15 @@ async function physicsChecks(page, tag) {
     g.setPlayer({ x: sx, z: sz, h: a, vx: Math.sin(a) * 15, vz: Math.cos(a) * 15 });
     return f;
   });
-  let t4pen = 0, t4hit = 0;
+  let t4pen = 0, t4hit = 0, t4who = '';
   if (t4) for (let k = 0; k < 50; k++) {
     await waitFrames(page, 1);
-    const r = await page.evaluate(() => { const g = window.__game, b = g.bodies()[0]; let m = 0; for (const f of window.__nearFeet(b.cx, b.cz, 60)) m = Math.max(m, window.__sat(b, window.__footBox(f))); return { m, j: g.physStats().hitJ }; });
+    const r = await page.evaluate(() => { const g = window.__game, b = g.bodies()[0]; let m = 0, mf = null; for (const f of window.__nearFeet(b.cx, b.cz, 60)) { const p = window.__sat(b, window.__footBox(f)); if (p > m) { m = p; mf = f; } } return { m, j: g.physStats().hitJ, who: mf ? `foot [${mf.map((v) => v.toFixed(2)).join(',')}] car (${b.cx.toFixed(2)},${b.cz.toFixed(2)}) h ${b.h.toFixed(2)} game ${g.footContact(b, mf)}` : '' }; });
+    if (r.m > t4pen) t4who = r.who;
     t4pen = Math.max(t4pen, r.m); t4hit = r.j;
   }
   await page.screenshot({ path: path.join(OUT, `${tag}-wall.png`) });
-  check(`${tag}: buildings are solid boxes (corners ≤ 0.05 m inside)`, !!t4 && t4pen <= 0.05, t4 ? `max ${t4pen.toFixed(3)} m` : 'no footprint near');
+  check(`${tag}: buildings are solid boxes (corners ≤ 0.05 m inside)`, !!t4 && t4pen <= 0.05, t4 ? `max ${t4pen.toFixed(3)} m${t4pen > 0.05 ? ' — ' + t4who : ''}` : 'no footprint near');
 
   // T5 / T8 NPC pairs in town: no overlaps, nobody stuck free, physics budget
   await page.evaluate(() => { const g = window.__game; g.returnToRoad(); g.setAuto(true); });
