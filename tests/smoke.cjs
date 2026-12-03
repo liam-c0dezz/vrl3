@@ -38,6 +38,238 @@ async function waitFrames(page, n) {
 const results = [];
 function check(name, ok, detail = '') { results.push({ name, ok, detail }); console.log(`${ok ? '  ✓' : '  ✗'} ${name}${detail ? '  — ' + detail : ''}`); }
 
+// ---- rigid cars, the open city and the region maps (T1–T12). The page carries its own SAT copy.
+const SAT_SRC = `
+window.__sat = (a, b) => {
+  const ax = [[Math.sin(a.h), Math.cos(a.h)], [Math.cos(a.h), -Math.sin(a.h)]], bx = [[Math.sin(b.h), Math.cos(b.h)], [Math.cos(b.h), -Math.sin(b.h)]];
+  let best = Infinity;
+  for (const u of [...ax, ...bx]) {
+    const r = (o, x) => o.hl * Math.abs(x[0][0] * u[0] + x[0][1] * u[1]) + o.hw * Math.abs(x[1][0] * u[0] + x[1][1] * u[1]);
+    const ov = r(a, ax) + r(b, bx) - Math.abs((b.cx - a.cx) * u[0] + (b.cz - a.cz) * u[1]);
+    if (ov <= 0) return 0; best = Math.min(best, ov);
+  }
+  return best;
+};
+// a footprint [x, z, rot, halfX, halfZ] as a box: local x -> (cos rot, -sin rot), local z -> (sin rot, cos rot), so h = +rot
+window.__footBox = (f) => ({ cx: f[0], cz: f[1], h: f[2], hl: f[4], hw: f[3] });
+window.__pairPen = (list, R = 120) => {
+  const c = list[0]; let m = 0, pair = '';
+  const near = list.filter((o) => Math.hypot(o.cx - c.cx, o.cz - c.cz) < R);
+  for (let i = 0; i < near.length; i++) for (let k = i + 1; k < near.length; k++) { const p = window.__sat(near[i], near[k]); if (p > m) { m = p; pair = near[i].kind + '/' + near[k].kind; } }
+  return [m, pair];
+};
+window.__nearFeet = (x, z, r) => { const out = []; for (const c of window.__game.chunks.values()) for (const f of [c.foot, c.footS]) if (f) for (let i = 0; i + 4 < f.length; i += 5) if (Math.hypot(f[i] - x, f[i + 1] - z) < r) out.push([f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]]); return out; };
+window.__ink = (id, bg) => {
+  const c = document.getElementById(id), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const B = [parseInt(bg.slice(1, 3), 16), parseInt(bg.slice(3, 5), 16), parseInt(bg.slice(5, 7), 16)];
+  let ink = 0, n = 0; const buckets = new Map();
+  for (let i = 0; i < d.length; i += 4 * 7) {
+    n++;
+    if (Math.abs(d[i] - B[0]) + Math.abs(d[i + 1] - B[1]) + Math.abs(d[i + 2] - B[2]) < 10) continue;
+    ink++; const k = (d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4); buckets.set(k, (buckets.get(k) || 0) + 1);
+  }
+  return { ink: ink / n, colours: [...buckets.values()].filter((v) => v > n * 0.01).length };
+};`;
+async function physicsChecks(page, tag) {
+  // T2 / T3 player vs traffic: head-on, then off-centre
+  let pitchMax = 0, rollMax = 0;
+  for (const off of [0, 1.2]) {
+    const id = await page.evaluate((off) => {
+      const g = window.__game; g.setAuto(false); g.clearNpcs(); g.setChase(false);
+      const c = g.car, s0 = c.s, q = g.world.roadPoint(s0, 1.8), p = g.world.roadPoint(s0 + 25, 1.8 + off);
+      g.setPlayer({ x: q.x, z: q.z, h: q.h, vx: Math.sin(q.h) * 20, vz: Math.cos(q.h) * 20 });
+      return g.spawnTestCar('traffic', p.x, p.z, p.h, 0);
+    }, off);
+    let pen = 0, rpen = 0, free = false, npcV = 0, npcW = 0, yaw = 0, last = null;
+    for (let f = 0; f < 120; f++) {
+      await waitFrames(page, 1);
+      const s = await page.evaluate((id) => {
+        const g = window.__game, b = g.bodies(), r = g.renderBoxes(), n = b.find((o) => o.id === id), rn = r.find((o) => o.id === id);
+        return { n, p: b[0], pen: n ? window.__sat(b[0], n) : 0, rpen: rn ? window.__sat(r[0], rn) : 0 };
+      }, id);
+      if (!s.n) break;
+      pen = Math.max(pen, s.pen); rpen = Math.max(rpen, s.rpen); free = free || s.n.mode === 'free' || s.n.mode === 'stalled';
+      npcV = Math.max(npcV, Math.hypot(s.n.vx, s.n.vz)); npcW = Math.max(npcW, Math.abs(s.n.w)); yaw = Math.max(yaw, Math.abs(s.p.w));
+      pitchMax = Math.max(pitchMax, Math.abs(s.p.pitch)); rollMax = Math.max(rollMax, Math.abs(s.p.roll)); last = s;
+    }
+    const pv = last ? Math.hypot(last.p.vx, last.p.vz) : 99;
+    await page.screenshot({ path: path.join(OUT, `${tag}-crash-${off ? 'offset' : 'headon'}.png`) });
+    if (!off) check(`${tag}: head-on with traffic: solid, both react`, pen <= 0.02 && rpen <= 0.05 && pv < 15 && npcV > 2 && free, `pen ${pen.toFixed(3)} / render ${rpen.toFixed(3)} m, player ${pv.toFixed(1)} m/s, NPC peak ${npcV.toFixed(1)} m/s, free ${free}`);
+    else check(`${tag}: off-centre hit spins both cars`, npcW > 0.3 && yaw > 0.1 && pen <= 0.02 && rpen <= 0.05, `NPC ${npcW.toFixed(2)} rad/s, player ${yaw.toFixed(2)} rad/s, pen ${pen.toFixed(3)}/${rpen.toFixed(3)}`);
+  }
+  // T7 rigid: no morphs or skinning, unit scale, no vertex changes, a stiff body
+  const sum = () => page.evaluate(() => { let n = 0, s = 0; window.__game.player().car.traverse((o) => { const p = o.geometry && o.geometry.attributes.position; if (p) { n += p.count; for (let i = 0; i < p.array.length; i += 97) s += p.array[i]; } }); return n + ':' + s.toFixed(3); });
+  const v0 = await sum();
+  const rig = await page.evaluate(() => {
+    const g = window.__game, THREEv = new (g.player().car.position.constructor)();
+    let bad = 0, scale = 0;
+    const roots = [g.player().car, ...g.npcMeshes()];
+    for (const r of roots) { r.updateMatrixWorld(true); r.getWorldScale(THREEv); scale = Math.max(scale, Math.abs(THREEv.x - 1), Math.abs(THREEv.y - 1), Math.abs(THREEv.z - 1)); r.traverse((o) => { if (o.isSkinnedMesh || (o.morphTargetInfluences && o.morphTargetInfluences.length)) bad++; }); }
+    return { bad, scale, n: roots.length };
+  });
+
+  // T4 a building corner at 15 m/s, 30° off the face normal
+  const t4 = await page.evaluate(() => {
+    const g = window.__game; g.clearNpcs();
+    const feet = window.__nearFeet(g.car.x, g.car.z, 300).filter((f) => f[3] > 4 && f[4] > 4).sort((a, b) => Math.hypot(a[0] - g.car.x, a[1] - g.car.z) - Math.hypot(b[0] - g.car.x, b[1] - g.car.z));
+    const f = feet[0]; if (!f) return null;
+    const nx = Math.cos(f[2]), nz = -Math.sin(f[2]), sx = f[0] + nx * (f[3] + 9), sz = f[1] + nz * (f[3] + 9);
+    const a = Math.atan2(-nx, -nz) + 0.52;
+    g.setPlayer({ x: sx, z: sz, h: a, vx: Math.sin(a) * 15, vz: Math.cos(a) * 15 });
+    return f;
+  });
+  let t4pen = 0, t4hit = 0;
+  if (t4) for (let k = 0; k < 50; k++) {
+    await waitFrames(page, 1);
+    const r = await page.evaluate(() => { const g = window.__game, b = g.bodies()[0]; let m = 0; for (const f of window.__nearFeet(b.cx, b.cz, 60)) m = Math.max(m, window.__sat(b, window.__footBox(f))); return { m, j: g.physStats().hitJ }; });
+    t4pen = Math.max(t4pen, r.m); t4hit = r.j;
+  }
+  await page.screenshot({ path: path.join(OUT, `${tag}-wall.png`) });
+  check(`${tag}: buildings are solid boxes (corners ≤ 0.05 m inside)`, !!t4 && t4pen <= 0.05, t4 ? `max ${t4pen.toFixed(3)} m` : 'no footprint near');
+
+  // T5 / T8 NPC pairs in town: no overlaps, nobody stuck free, physics budget
+  await page.evaluate(() => { const g = window.__game; g.returnToRoad(); g.setAuto(true); });
+  let pairMax = 0, pairWho = '', physMs = 0, samples = 0;
+  for (let k = 0; k < 90; k++) {
+    await waitFrames(page, 10);
+    const r = await page.evaluate(() => ({ p: window.__pairPen(window.__game.bodies()), ms: window.__game.stats.physMs }));
+    if (r.p[0] > pairMax) { pairMax = r.p[0]; pairWho = r.p[1]; }
+    physMs += r.ms; samples++;
+  }
+  const freeT = new Map(); let lastT = await page.evaluate(() => window.__game.state().simT), freeMax = 0;
+  for (let k = 0; k < 60; k++) {
+    await waitFrames(page, 10);
+    const r = await page.evaluate(() => ({ t: window.__game.state().simT, b: window.__game.bodies().filter((o) => o.mode === 'free').map((o) => o.id) }));
+    const dt = r.t - lastT; lastT = r.t;
+    for (const id of r.b) { const v = (freeT.get(id) || 0) + dt; freeT.set(id, v); freeMax = Math.max(freeMax, v); }
+  }
+  check(`${tag}: NPC cars never overlap each other`, pairMax <= 0.05, `max ${pairMax.toFixed(3)} m ${pairWho}`);
+  check(`${tag}: no NPC stays free for more than 20 s`, freeMax <= 20, `longest ${freeMax.toFixed(1)} s`);
+  check(`${tag}: physics stays within budget`, physMs / samples < 1.5, `${(physMs / samples).toFixed(2)} ms per frame`);
+
+  // T6 cops reach a stopped player without ever overlapping
+  await page.evaluate(() => { const g = window.__game; g.setAuto(false); g.setPlayer({ vx: 0, vz: 0 }); g.setChase(true); });
+  let copPen = 0, copD = 999;
+  for (let k = 0; k < 120 && copD >= 7; k++) {
+    await waitFrames(page, 5);
+    const r = await page.evaluate(() => { const g = window.__game, b = g.bodies(), st = g.state(); g.setPlayer({ vx: 0, vz: 0 }); let m = 0; for (const o of b) if (o.kind === 'cop') m = Math.max(m, window.__sat(b[0], o)); return { m, d: st.copDist ?? 999 }; });
+    copPen = Math.max(copPen, r.m); copD = Math.min(copD, r.d);
+  }
+  await page.screenshot({ path: path.join(OUT, `${tag}-cops.png`) });
+  await page.evaluate(() => window.__game.setChase(false));
+  check(`${tag}: cops reach the player and stay solid`, copD < 7 && copPen <= 0.05, `closest ${copD.toFixed(1)} m, overlap ${copPen.toFixed(3)} m`);
+  const v1 = await sum();
+  check(`${tag}: cars are rigid (no morphs, unit scale, same vertices, stiff body)`, rig.bad === 0 && rig.scale < 1e-6 && v0 === v1 && pitchMax <= 0.05 + 1e-9 && rollMax <= 0.06 + 1e-9, `${rig.n} cars, scale err ${rig.scale.toExponential(1)}, verts ${v0 === v1 ? 'same' : v0 + ' → ' + v1}, pitch ${pitchMax.toFixed(3)} roll ${rollMax.toFixed(3)}`);
+
+}
+async function newChecks(page, tag, mobile) {
+  await page.addScriptTag({ content: SAT_SRC });
+  const theme = await page.evaluate(() => window.__game.mapTheme.bg);
+  // T12 minimap: O cycles 420 → 1200 → 3000 → 420; each range draws and stays cheap
+  const ranges = [];
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => { const g = window.__game; g.setMap(true); });
+    await page.keyboard.press('KeyO'); await waitFrames(page, 3);
+    const r = await page.evaluate(() => { const g = window.__game; for (let k = 0; k < 4; k++) g.drawMap(); const c = document.getElementById('map'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return { range: g.state().mapRange, ink: n / (d.length / 4), ms: g.mapStats().miniMs }; });
+    ranges.push(r);
+    await page.screenshot({ path: path.join(OUT, `${tag}-minimap-${r.range}.png`) });
+  }
+  check(`${tag}: O cycles the minimap range`, ranges.map((r) => r.range).join(',') === '1200,3000,420', ranges.map((r) => r.range).join(' → '));
+  check(`${tag}: minimap renders at every range, cheaply`, ranges.every((r) => r.ink > 0.5 && r.ms < 4), ranges.map((r) => `${r.range}: ${(r.ink * 100).toFixed(0)}% ${r.ms.toFixed(2)} ms`).join(', '));
+  await waitFrames(page, 12);
+  const strip = await page.evaluate(() => document.getElementById('mapStreet').textContent);
+  check(`${tag}: street strip under the minimap`, strip.length > 0, strip);
+  if (mobile) return;
+
+  // T1 footprint boxes: h = +rot, hl = halfZ, hw = halfX
+  const t1 = await page.evaluate(() => {
+    const g = window.__game, real = window.__nearFeet(g.car.x, g.car.z, 400).filter((f) => f[3] > 2 && f[4] > 2);
+    // one real footprint plus two rotated synthetic ones (city blocks are mostly axis-aligned, which hides a sign error)
+    const feet = [...real.slice(0, 1), [g.car.x + 40, g.car.z, 0.6, 7, 3.5], [g.car.x - 40, g.car.z + 10, -2.2, 4, 9]];
+    const out = [];
+    for (const f of feet) {
+      const cs = Math.cos(f[2]), sn = Math.sin(f[2]), hl = 2.2, hw = 0.95;
+      const at = (lx, lz) => ({ x: f[0] + lx * cs + lz * sn, z: f[1] - lx * sn + lz * cs });
+      const mk = (p) => ({ x: p.x, z: p.z, h: f[2], hl, hw, oz: 0, cx: p.x, cz: p.z });
+      const inX = mk(at(f[3] + hw - 0.3, 0)), inZ = mk(at(0, f[4] + hl - 0.3)), outX = mk(at(f[3] + hw + 0.3, 0));
+      out.push({ gameIn: [g.footContact(inX, f), g.footContact(inZ, f)], gameOut: g.footContact(outX, f), satIn: [window.__sat(inX, window.__footBox(f)), window.__sat(inZ, window.__footBox(f))], satOut: window.__sat(outX, window.__footBox(f)) });
+    }
+    return out;
+  });
+  const t1ok = t1.length > 0 && t1.every((r) => [...r.gameIn, ...r.satIn].every((p) => Math.abs(p - 0.3) < 0.05) && r.gameOut === 0 && r.satOut === 0);
+  check(`${tag}: footprint boxes map h = +rot (inward 0.3 m → 0.3, outward → none)`, t1ok, t1.map((r) => r.gameIn.map((p) => p.toFixed(3)).join('/')).join(' '));
+
+  if (!process.env.SMOKE_MAPS_ONLY) await physicsChecks(page, tag);
+
+  // T11 the open city: points of interest, a bridge, grid traffic in the core
+  const pois = await page.evaluate(() => window.__game.world.debugPOIs());
+  for (const name of ['core', 'park', 'bridge', 'industrial']) {
+    const p = pois[name]; if (!p) continue;
+    await page.evaluate((p) => { const g = window.__game; g.setAuto(false); g.clearNpcs(); g.teleport(p.x, p.z, p.h || 0); }, p);
+    await page.waitForFunction(() => window.__game.state().pending === 0, null, { timeout: 300000 }).catch(() => {});
+    await waitFrames(page, 8);
+    await page.screenshot({ path: path.join(OUT, `${tag}-poi-${name}.png`) });
+    if (name === 'bridge') {
+      await page.evaluate((p) => { const g = window.__game; g.setPlayer({ x: p.x, z: p.z, h: p.h, vx: Math.sin(p.h) * 10, vz: Math.cos(p.h) * 10 }); }, p);
+      let wet = 0, yMin = 99;
+      const t0 = await page.evaluate(() => window.__game.state().simT);
+      for (let k = 0; k < 400; k++) {
+        await waitFrames(page, 4);
+        const st = await page.evaluate(() => { const g = window.__game, s = g.state(); g.car.vx = Math.sin(g.car.h) * 10; g.car.vz = Math.cos(g.car.h) * 10; return s; });
+        wet = Math.max(wet, st.wetTime); yMin = Math.min(yMin, st.y);
+        if (st.simT - t0 >= 8) break;
+      }
+      check(`${tag}: the bridge deck is solid ground`, wet === 0 && yMin > 1, `wet ${wet.toFixed(2)} s, lowest y ${yMin.toFixed(2)} m`);
+    }
+    if (name === 'core') {
+      const gc = await page.waitForFunction(() => window.__game.state().gridCars > 0, null, { timeout: 600000 }).then(() => true).catch(() => false);
+      const st = await page.evaluate(() => document.getElementById('mapStreet').textContent);
+      check(`${tag}: grid traffic in the core, street strip names the place`, gc && st.length > 0, st);
+    }
+  }
+  await page.evaluate(() => { const g = window.__game; g.returnToRoad(); g.setAuto(true); });
+
+  // T9 the region map: zoomed out it spans ≥ 20 km and the whole city box fits
+  await page.evaluate(() => { window.__game.setBigMap(true); window.__game.mapZoom(0.01, undefined, undefined, true); window.__game.drawBigMap(); }); // clamps to the minimum zoom
+  await waitFrames(page, 2);
+  await page.waitForFunction(() => window.__game.mapStats().queue === 0, null, { timeout: 300000 }).catch(() => {});
+  const reg = await page.evaluate(() => { const g = window.__game, v = g.mapView(); g.mapFit(); g.drawBigMap(); const f = g.mapView(), b = g.world.bounds(), mb = g.world.mapBounds(); return { v, f, b, mb, contains: f.x0 <= b.x0 && f.x1 >= b.x1 && f.z0 <= b.z0 && f.z1 >= b.z1 }; });
+  await page.waitForFunction(() => window.__game.mapStats().queue === 0, null, { timeout: 300000 }).catch(() => {});
+  await page.evaluate(() => window.__game.drawBigMap());
+  await sleep(400); // let the map's fade-in finish before the screenshot
+  const inkR = await page.evaluate((bg) => window.__ink('bigmapCv', bg), theme);
+  await page.screenshot({ path: path.join(OUT, `${tag}-bigmap-region.png`) });
+  const span = Math.min(reg.v.x1 - reg.v.x0, reg.v.z1 - reg.v.z0);
+  check(`${tag}: the city map shows the whole region (≥ 20 km)`, span >= 20000 && reg.contains && reg.mb.x1 - reg.mb.x0 >= 20000 && reg.mb.z1 - reg.mb.z0 >= 20000, `${(span / 1000).toFixed(1)} km view; city box ${((reg.b.x1 - reg.b.x0) / 1000).toFixed(1)} × ${((reg.b.z1 - reg.b.z0) / 1000).toFixed(1)} km fits`);
+  check(`${tag}: region map is filled with districts`, inkR.ink >= 0.4 && inkR.colours >= 4, `${(inkR.ink * 100).toFixed(0)}% ink, ${inkR.colours} colours`);
+  // T10 street level: names, buildings, cached draw cost, cold zoom, zoom to the cursor, keyboard pan, fit
+  await page.evaluate((p) => { const g = window.__game; g.bigMap.cx = p ? p.x : g.car.x; g.bigMap.cz = p ? p.z : g.car.z; g.mapZoom(3, undefined, undefined, true); g.drawBigMap(); }, pois.core);
+  await waitFrames(page, 2); // downtown, visited above
+  await page.waitForFunction(() => window.__game.mapStats().queue === 0, null, { timeout: 300000 }).catch(() => {});
+  const street = await page.evaluate(() => { const g = window.__game; g.drawBigMap(); return g.mapStats(); });
+  await page.screenshot({ path: path.join(OUT, `${tag}-bigmap-street.png`) });
+  check(`${tag}: street-level map: names and buildings`, street.labels.streets >= 1 && street.bldg > 0, `${street.labels.streets} street labels, ${street.bldg} buildings in tiles (${street.feet} chunks seen)`);
+  const cost = await page.evaluate(() => { const g = window.__game; let t = 0; for (let i = 0; i < 20; i++) { g.mapPan(50 / g.bigMap.scale, 0); g.drawBigMap(); t += g.mapStats().lastMs; } return t / 20; });
+  check(`${tag}: cached map draw is fast`, cost < 30, `${cost.toFixed(1)} ms mean`);
+  await page.evaluate(() => { const g = window.__game; g.mapZoom(4, undefined, undefined, true); g.mapZoom(0.03); });
+  let minInk = 1;
+  for (let k = 0; k < 10; k++) { await waitFrames(page, 1); minInk = Math.min(minInk, (await page.evaluate((bg) => window.__ink('bigmapCv', bg), theme)).ink); }
+  check(`${tag}: cold zoom-out never shows a blank map`, minInk > 0.1, `min ink ${(minInk * 100).toFixed(0)}%`);
+  const zc = await page.evaluate(() => { const g = window.__game; g.mapZoom(0.5, undefined, undefined, true); const w = g.screenToWorld(200, 150); g.mapZoom(2, 200, 150); return w; });
+  await page.waitForFunction(() => { const s = window.__game.mapStats(); return s.scale === s.target; }, null, { timeout: 120000 }).catch(() => {});
+  const zerr = await page.evaluate((w) => { const g = window.__game, c = document.getElementById('bigmapCv'), W = c.clientWidth, H = c.clientHeight, s = g.bigMap.scale; return Math.hypot(W / 2 - (w.x - g.bigMap.cx) * s - 200, H / 2 - (w.z - g.bigMap.cz) * s - 150); }, zc);
+  check(`${tag}: zoom keeps the point under the cursor`, zerr <= 2, `${zerr.toFixed(2)} px`);
+  const cx0 = await page.evaluate(() => window.__game.bigMap.cx);
+  await page.keyboard.down('ArrowLeft'); await waitFrames(page, 30); await page.keyboard.up('ArrowLeft');
+  const cx1 = await page.evaluate(() => window.__game.bigMap.cx);
+  await page.keyboard.press('Digit0'); await waitFrames(page, 2);
+  const fit = await page.evaluate(() => { const g = window.__game, f = g.mapView(), b = g.world.bounds(); return f.x0 <= b.x0 && f.x1 >= b.x1 && f.z0 <= b.z0 && f.z1 >= b.z1; });
+  check(`${tag}: ← pans the map west (+x), 0 fits the city`, cx1 > cx0 && fit, `cx ${cx0.toFixed(0)} → ${cx1.toFixed(0)}`);
+  await page.keyboard.press('KeyL'); await waitFrames(page, 3);
+  await page.screenshot({ path: path.join(OUT, `${tag}-bigmap-legend.png`) });
+  await page.keyboard.press('KeyB'); await waitFrames(page, 2);
+}
+
 async function run(browser, base, region, device) {
   const mobile = device === 'mobile';
   const ctx = await browser.newContext(mobile
@@ -64,6 +296,12 @@ async function run(browser, base, region, device) {
   await sleep(400);
   const st0 = await page.evaluate(() => window.__game.state());
   check(`${tag}: starts on region click`, st0.started);
+  if (process.env.SMOKE_NEW_ONLY) { // quick iteration on the rigid-car / open-city / map checks only
+    await newChecks(page, tag, mobile);
+    check(`${tag}: no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+    return;
+  }
 
   // auto-drive for a while: should stay on the road and keep moving
   const p0 = await page.evaluate(() => ({ ...window.__game.car }));
@@ -305,6 +543,8 @@ async function run(browser, base, region, device) {
   const ko = await page.evaluate(() => window.__game.state());
   check(`${tag}: pedestrians fall over when hit`, aimed === true && ko.pedsDown > 0, `${aimed === true ? '' : aimed + '; '}${ko.pedsDown} knocked down, ${ko.pedsFallen} on the ground`);
   await page.screenshot({ path: path.join(OUT, `${tag}-knockdown.png`) });
+
+  await newChecks(page, tag, mobile);
 
   const fps = await page.evaluate(async () => { const f0 = window.__game.stats.frames; await new Promise((r) => setTimeout(r, 2000)); return (window.__game.stats.frames - f0) / 2; });
   console.log(`  · ${fps.toFixed(1)} fps in headless software rendering (not representative of a real GPU)`);

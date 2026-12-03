@@ -478,15 +478,20 @@ const signTex = canvasTex(1024, 1024, (g, W) => {
   });
 }, true, false);
 
-// Street-name plates (4×4 atlas) and rooftop billboards (2×2 atlas of original posters)
-const streetSignTex = canvasTex(1024, 512, (g, W, H) => {
-  const cw = W / 4, ch = H / 4;
-  STREET_NAMES.forEach((name, i) => {
-    const x = (i % 4) * cw, y = ((i / 4) | 0) * ch;
+// Street-name plates: an atlas of every street name in the city (world.signNames(), slot = world.signCell()).
+// 16×16 cells of 256×64 when there are more than 16 names; the legacy 4×4 layout otherwise.
+const SIGN_NAMES = world.signNames(), SIGN_N = SIGN_NAMES.length > 16 ? 16 : 4;
+const streetSignTex = canvasTex(SIGN_N === 16 ? (MOBILE ? 2048 : 4096) : 1024, SIGN_N === 16 ? (MOBILE ? 512 : 1024) : 512, (g, W, H) => {
+  const cw = W / SIGN_N, ch = H / SIGN_N, pad = Math.max(2, ch * 0.05);
+  SIGN_NAMES.forEach((name, i) => {
+    if (i >= SIGN_N * SIGN_N) return;
+    const x = (i % SIGN_N) * cw, y = ((i / SIGN_N) | 0) * ch;
     g.fillStyle = '#1f6a44'; g.fillRect(x, y, cw, ch);
-    g.strokeStyle = '#f4f1ec'; g.lineWidth = 4; g.strokeRect(x + 6, y + 6, cw - 12, ch - 12);
-    g.fillStyle = '#f4f1ec'; g.font = `700 ${ch * 0.42}px Archivo, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(name, x + cw / 2, y + ch / 2 + 2);
+    g.strokeStyle = '#f4f1ec'; g.lineWidth = Math.max(2, ch * 0.03); g.strokeRect(x + pad, y + pad, cw - pad * 2, ch - pad * 2);
+    g.fillStyle = '#f4f1ec'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let size = ch * 0.42; g.font = `700 ${size}px Archivo, Arial, sans-serif`;
+    const w = g.measureText(name).width; if (w > cw * 0.88) { size *= cw * 0.88 / w; g.font = `700 ${size}px Archivo, Arial, sans-serif`; }
+    g.fillText(name, x + cw / 2, y + ch / 2 + 1);
   });
 }, true, false);
 const billboardTex = canvasTex(1024, 1024, (g, W) => {
@@ -713,11 +718,13 @@ function upload(m) {
     terrain.position.set(m.ox, 0, m.oz); terrain.receiveShadow = true;
     terrain.matrixAutoUpdate = false; terrain.updateMatrix();
     scene.add(terrain);
-    chunks.set(key, { cx: m.cx, cz: m.cz, meshes: [terrain, ...meshesFrom(m.groups, m.ox, m.oz)], foot: m.foot });
+    chunks.set(key, { cx: m.cx, cz: m.cz, meshes: [terrain, ...meshesFrom(m.groups, m.ox, m.oz)], foot: m.foot, footS: m.footS });
+    footAt.dirty = true; cacheFoot(m.cx, m.cz, m.foot);
   } else if (m.type === 'segment') {
     pending.delete('s' + m.k);
     if (segments.has(m.k) || !segWanted(m.k)) return;
-    segments.set(m.k, { meshes: meshesFrom(m.groups, m.ox, m.oz), lights: m.lights, foot: m.foot });
+    segments.set(m.k, { meshes: meshesFrom(m.groups, m.ox, m.oz), lights: m.lights, foot: m.foot, footS: m.footS });
+    footAt.dirty = true;
   }
 }
 function dispose(entry) { for (const mesh of entry.meshes) { scene.remove(mesh); mesh.geometry.dispose(); } }
@@ -783,18 +790,34 @@ const carsLib = createCars(THREE, VM);
 // The player's car: chosen in the garage, remembered between visits. Starts on a procedural car and
 // swaps to the detailed model as soon as it has loaded.
 let player = null, carSpec = CARS[0], heroReady = false;
-function installPlayer(rig) {
+// Collision box of a car: the body's bounding box in the car's own frame, shrunk a hair so contact reads
+// as touching. hl/hw = half length/width, oz = forward offset of the box centre from the car origin.
+function carHalf(rig) {
+  const C = rig.car, keep = C.matrix.clone(), pos = C.position.clone(), rot = C.rotation.clone();
+  C.position.set(0, 0, 0); C.rotation.set(0, 0, 0); C.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(rig.body);
+  C.position.copy(pos); C.rotation.copy(rot); C.matrix.copy(keep); C.updateMatrixWorld(true);
+  if (b.isEmpty()) return { hl: 2.2, hw: 0.95, oz: 0 };
+  return { hl: Math.max(1.2, (b.max.z - b.min.z) / 2 - 0.03), hw: Math.max(0.6, (b.max.x - b.min.x) / 2 - 0.03), oz: (b.max.z + b.min.z) / 2 };
+}
+let placeholderTimer = 0;
+function installPlayer(rig, placeholder = false) {
   const old = player;
   if (old) scene.remove(old.car);
   player = rig; scene.add(rig.car);
+  rig.half = carHalf(rig);
   WB = rig.wheelBase;
+  // a procedural stand-in while the hero model loads stays hidden (up to 4 s), so the car never pops shape
+  clearTimeout(placeholderTimer);
+  rig.car.visible = !placeholder;
+  if (placeholder) placeholderTimer = setTimeout(() => { if (player === rig) rig.car.visible = true; }, 4000);
 }
 function chooseCar(id, paintHex) {
   const spec = CARS.find((c) => c.id === id) || CARS[0];
   carSpec = spec;
   VM.paint.color.setHex(paintHex ?? spec.color);
   if (spec.model) {
-    if (!player) installPlayer(carsLib.buildProcedural(CARS[1]));
+    if (!player) installPlayer(carsLib.buildProcedural(CARS[1]), true);
     return carsLib.buildModel(spec).then((rig) => { if (carSpec === spec) installPlayer(rig); heroReady = true; })
       .catch((e) => { console.warn('car model failed to load, using a procedural car', e); heroReady = true; if (carSpec === spec) installPlayer(carsLib.buildProcedural(CARS[1])); });
   }
@@ -813,17 +836,19 @@ const makeTrafficCar = (_, i) => {
   const specs = CARS.filter((c) => !c.model);
   const rig = carsLib.buildProcedural(specs[(i + 1) % specs.length], { lod: true, paint });
   rig.car.remove(rig.beam, rig.beam.target);
+  rig.car.userData.half = carHalf(rig);
+  rig.car.rotation.order = 'YXZ';
   rig.car.visible = false; scene.add(rig.car);
   return rig.car;
 };
 const trafficPool = Array.from({ length: MOBILE ? 12 : 18 }, makeTrafficCar);
-const gridPool = Array.from({ length: MOBILE ? 5 : 12 }, (_, i) => makeTrafficCar(_, i + 3));
+const gridPool = Array.from({ length: MOBILE ? 8 : 24 }, (_, i) => makeTrafficCar(_, i + 3));
 const trafficRng = mulberry32(SEED ^ 0x7a1);
 
 // ---------------------------------------------------------------------------
 // Vehicle physics: fixed 120 Hz step, rendered with interpolation
 // ---------------------------------------------------------------------------
-const car = { x: 0, z: 0, y: 0, h: 0, vx: 0, vz: 0, yawRate: 0, steer: 0, pitch: 0, roll: 0, pv: 0, rv: 0, yv: 0, spin: 0, s: 0, lat: 0, d: 0, odo: 0, v: 0, vL: 0, comp: [0, 0, 0, 0] };
+const car = { x: 0, z: 0, y: 0, h: 0, vx: 0, vz: 0, yawRate: 0, slideT: 0, bodyPitch: 0, bodyRoll: 0, steer: 0, pitch: 0, roll: 0, pv: 0, rv: 0, yv: 0, spin: 0, s: 0, lat: 0, d: 0, odo: 0, v: 0, vL: 0, comp: [0, 0, 0, 0] };
 const prev = { x: 0, y: 0, z: 0, h: 0, pitch: 0, roll: 0, steer: 0, spin: 0 };
 const input = { up: false, down: false, left: false, right: false, hand: false, axis: 0 }; // axis: analog steering from the touch pad (-1..1, + = left)
 let autoDrive = true, throttle = 0, brake = 0, shake = 0, cruise = CA ? 24.6 : 20.1, wetTime = 0;
@@ -875,7 +900,7 @@ function physicsStep(dt) {
   }
   throttle += (thr - throttle) * (1 - Math.exp(-dt * 5));
   brake = brk;
-  const onRoad = car.d < ROAD_EDGE + 0.3 || (world.citySide(car.z, 1) && world.baseH(car.x, car.z) > 0.8); // city streets & plazas count as paved
+  const onRoad = car.d < ROAD_EDGE + 0.3 || world.pavedAt(car.x, car.z) || (world.citySide(car.z, 1) && world.baseH(car.x, car.z) > 0.8); // city streets & plazas count as paved
   const inWater = groundAt(car.x, car.z) < WATER - 0.3;
   const vmax = carSpec.vmax;
   let acc = throttle * carSpec.acc * Math.max(0, 1 - vF / vmax);
@@ -893,9 +918,12 @@ function physicsStep(dt) {
   const maxLat = input.hand ? 14 : onRoad ? carSpec.grip : 6;
   const lim = maxLat / Math.max(Math.abs(vF), 1);
   const yawT = clamp((vF * Math.tan(car.steer)) / WB, -lim, lim) * (input.hand ? 1.45 : 1);
-  car.yawRate += (yawT - car.yawRate) * (1 - Math.exp(-dt * (input.hand ? 4 : 11)));
+  // after a hard hit the tyres let go for a moment, so the impulse (push and spin) is not erased at once
+  const slide = car.slideT > 0;
+  car.yawRate += (yawT - car.yawRate) * (1 - Math.exp(-dt * (input.hand ? 4 : slide ? 2.5 : 11)));
   car.h += car.yawRate * dt;
-  vL *= Math.exp(-(input.hand ? 1.6 : onRoad ? 13 : 7) * dt);
+  vL *= Math.exp(-(input.hand ? 1.6 : slide ? 3 : onRoad ? 13 : 7) * dt);
+  if (slide) car.slideT = Math.max(0, car.slideT - dt);
   const nfx = Math.sin(car.h), nfz = Math.cos(car.h), nlx = Math.cos(car.h), nlz = -Math.sin(car.h);
   car.vx = nfx * vF + nlx * vL; car.vz = nfz * vF + nlz * vL;
   car.x += car.vx * dt; car.z += car.vz * dt;
@@ -915,7 +943,6 @@ function physicsStep(dt) {
       }
     }
   }
-  collideBuildings();
   // suspension: each wheel finds the ground; the body rides on damped springs
   const hw = WB / 2, tr = player.track;
   const gFL = groundAt(car.x + nfx * hw + nlx * tr, car.z + nfz * hw + nlz * tr), gFR = groundAt(car.x + nfx * hw - nlx * tr, car.z + nfz * hw - nlz * tr);
@@ -926,60 +953,275 @@ function physicsStep(dt) {
   const latAcc = vF * car.yawRate;
   const pT = -Math.atan2((gFL + gFR) / 2 - (gBL + gBR) / 2, WB) - clamp(acc * 0.0045, -0.04, 0.04);
   const rT = Math.atan2((gFL + gBL) / 2 - (gFR + gBR) / 2, tr * 2) - clamp(latAcc * 0.0065, -0.06, 0.06);
-  [car.pitch, car.pv] = spring(car.pitch, car.pv, pT, 10, 0.7, dt);
-  [car.roll, car.rv] = spring(car.roll, car.rv, rT, 9, 0.65, dt);
+  // a stiff, well-damped body: it settles on the ground plane and only leans a few hundredths of a radian
+  const pG = -Math.atan2((gFL + gFR) / 2 - (gBL + gBR) / 2, WB), rG = Math.atan2((gFL + gBL) / 2 - (gFR + gBR) / 2, tr * 2);
+  [car.pitch, car.pv] = spring(car.pitch, car.pv, pT, 14, 0.9, dt);
+  [car.roll, car.rv] = spring(car.roll, car.rv, rT, 12, 0.9, dt);
+  if (Math.abs(car.pitch - pG) > 0.05) { car.pitch = pG + Math.sign(car.pitch - pG) * 0.05; car.pv = 0; }
+  if (Math.abs(car.roll - rG) > 0.06) { car.roll = rG + Math.sign(car.roll - rG) * 0.06; car.rv = 0; }
+  car.bodyPitch = car.pitch - pG; car.bodyRoll = car.roll - rG;
   const planeY = (px, pz) => car.y + pz * Math.sin(-car.pitch) + px * Math.sin(car.roll);
   car.comp = [gFL - planeY(tr, hw), gFR - planeY(-tr, hw), gBL - planeY(tr, -hw), gBR - planeY(-tr, -hw)];
   car.spin += (vF * dt) / player.R;
   wetTime = inWater ? wetTime + dt : 0; // drove into the sea? back to the road
-  if (wetTime > 1.6) { returnToRoad(); toast('back on the road'); }
+  if (wetTime > 1.6) toast(returnToRoad());
 }
-// Solid buildings: the car is two circles (front/back) tested against nearby oriented footprints.
-const nearFoot = [];
+// ---------------------------------------------------------------------------
+// Rigid bodies: every car is a hard 2-D box (oriented, SAT), pushed and spun by impulses. Nothing deforms.
+// Footprints of buildings, walls, kerbs and parked cars are static boxes (infinite mass).
+// ---------------------------------------------------------------------------
+const SLOP = 0.005, REST = 0.2, MU = 0.45, ACTIVE_R = 120;
+const PB = { kind: 'player', x: 0, z: 0, h: 0, vx: 0, vz: 0, w: 0, hl: 2.2, hw: 0.95, oz: 0, m: 1500, invM: 1 / 1500, I: 1, invI: 1, mode: 'ai' };
+function setMass(o, m) { o.m = m; o.invM = 1 / m; o.I = m * (4 * o.hl * o.hl + 4 * o.hw * o.hw) / 12; o.invI = 1 / o.I; }
+// give an NPC record (traffic / grid / cop) its body fields
+let npcId = 0;
+function initBody(o, kind, mesh, m) {
+  const hf = mesh.userData.half;
+  o.id = ++npcId;
+  o.kind = kind; o.mesh = mesh; o.hl = hf.hl; o.hw = hf.hw; o.oz = hf.oz;
+  setMass(o, m);
+  o.vx = o.vx || 0; o.vz = o.vz || 0; o.w = 0; o.mode = 'ai'; o.freeT = 0; o.calmT = 0; o.act = false; o.touch = false;
+  o.px = o.x; o.pz = o.z; o.ph = o.h; o.gy = groundAt(o.x, o.z); o.pitch = 0; o.roll = 0;
+  return o;
+}
+function boxOf(o) {
+  const s = Math.sin(o.h), c = Math.cos(o.h);
+  o.fx = s; o.fz = c; o.rx = c; o.rz = -s;
+  o.cx = o.x + s * o.oz; o.cz = o.z + c * o.oz; o.rad = Math.hypot(o.hl, o.hw);
+}
+// SAT between two boxes {cx,cz,fx,fz,rx,rz,hl,hw}. Fills c = {nx,nz,pen,px,pz}; n points from A to B.
+const _cv = new Float64Array(8);
+function corners(o, out) {
+  const ax = o.fx * o.hl, az = o.fz * o.hl, bx = o.rx * o.hw, bz = o.rz * o.hw;
+  out[0] = o.cx + ax + bx; out[1] = o.cz + az + bz; out[2] = o.cx + ax - bx; out[3] = o.cz + az - bz;
+  out[4] = o.cx - ax - bx; out[5] = o.cz - az - bz; out[6] = o.cx - ax + bx; out[7] = o.cz - az + bz;
+}
+function obbContact(A, B, c) {
+  const dx = B.cx - A.cx, dz = B.cz - A.cz;
+  let best = Infinity, nx = 0, nz = 0, fromA = true;
+  for (let i = 0; i < 4; i++) {
+    const ux = i === 0 ? A.fx : i === 1 ? A.rx : i === 2 ? B.fx : B.rx, uz = i === 0 ? A.fz : i === 1 ? A.rz : i === 2 ? B.fz : B.rz;
+    const ra = A.hl * Math.abs(A.fx * ux + A.fz * uz) + A.hw * Math.abs(A.rx * ux + A.rz * uz);
+    const rb = B.hl * Math.abs(B.fx * ux + B.fz * uz) + B.hw * Math.abs(B.rx * ux + B.rz * uz);
+    const d = dx * ux + dz * uz, ov = ra + rb - Math.abs(d);
+    if (ov <= 0) return false;
+    if (ov < best - 1e-4) { best = ov; const sg = d < 0 ? -1 : 1; nx = ux * sg; nz = uz * sg; fromA = i < 2; }
+  }
+  // contact point: the deepest vertex of the other box (midpoint of two for an edge-on contact)
+  corners(fromA ? B : A, _cv);
+  const sg = fromA ? 1 : -1;
+  let i0 = -1, i1 = -1, d0 = Infinity, d1 = Infinity;
+  for (let k = 0; k < 4; k++) {
+    const d = (_cv[k * 2] * nx + _cv[k * 2 + 1] * nz) * sg;
+    if (d < d0) { d1 = d0; i1 = i0; d0 = d; i0 = k; } else if (d < d1) { d1 = d; i1 = k; }
+  }
+  c.px = _cv[i0 * 2]; c.pz = _cv[i0 * 2 + 1];
+  if (d1 - d0 < 0.05) { c.px = (c.px + _cv[i1 * 2]) / 2; c.pz = (c.pz + _cv[i1 * 2 + 1]) / 2; }
+  c.nx = nx; c.nz = nz; c.pen = best;
+  return true;
+}
+function applyImp(o, jx, jz, ja) { o.vx += jx * o.invM; o.vz += jz * o.invM; o.w += ja * o.invI; }
+// position + velocity response for one contact; returns the normal impulse (N·s)
+function resolve(A, B, c) {
+  const im = A.invM + B.invM;
+  if (im <= 0) return 0;
+  const s = Math.max(0, c.pen - SLOP) / im;
+  if (s > 0) {
+    const ax = c.nx * s * A.invM, az = c.nz * s * A.invM, bx = c.nx * s * B.invM, bz = c.nz * s * B.invM;
+    A.x -= ax; A.z -= az; A.cx -= ax; A.cz -= az; B.x += bx; B.z += bz; B.cx += bx; B.cz += bz;
+  }
+  const rAx = c.px - A.x, rAz = c.pz - A.z, rBx = c.px - B.x, rBz = c.pz - B.z;
+  const vrx = (B.vx + B.w * rBz) - (A.vx + A.w * rAz), vrz = (B.vz - B.w * rBx) - (A.vz - A.w * rAx);
+  const vn = vrx * c.nx + vrz * c.nz;
+  if (vn >= 0) return 0;
+  const kA = rAz * c.nx - rAx * c.nz, kB = rBz * c.nx - rBx * c.nz;
+  const j = -(1 + REST) * vn / (im + kA * kA * A.invI + kB * kB * B.invI);
+  applyImp(A, -j * c.nx, -j * c.nz, -j * kA); applyImp(B, j * c.nx, j * c.nz, j * kB);
+  // Coulomb friction along the contact
+  const tx = -c.nz, tz = c.nx;
+  const wrx = (B.vx + B.w * rBz) - (A.vx + A.w * rAz), wrz = (B.vz - B.w * rBx) - (A.vz - A.w * rAx);
+  const vt = wrx * tx + wrz * tz, tA = rAz * tx - rAx * tz, tB = rBz * tx - rBx * tz;
+  let jt = -vt / (im + tA * tA * A.invI + tB * tB * B.invI);
+  jt = clamp(jt, -MU * j, MU * j);
+  applyImp(A, -jt * tx, -jt * tz, -jt * tA); applyImp(B, jt * tx, jt * tz, jt * tB);
+  A.touch = B.touch = true;
+  return j;
+}
+
+// ---- static solids: footprints near the player in a 16 m hash grid
+const FOOT_CELL = 16, footGrid = new Map(), FOOT_R = 160;
+let nearFoot = new Float64Array(0), nearN = 0, footStamp = new Int32Array(0), footQuery = 0;
+const footAt = { x: 1e9, z: 1e9, dirty: true };
+const fkey = (ix, iz) => (ix + 32768) * 65536 + (iz + 32768);
 function gatherFootprints() {
-  nearFoot.length = 0;
+  if (!footAt.dirty && Math.hypot(car.x - footAt.x, car.z - footAt.z) < 10) return;
+  footAt.x = car.x; footAt.z = car.z; footAt.dirty = false;
+  footGrid.clear();
+  const list = [];
   const add = (f) => {
     if (!f) return;
-    for (let i = 0; i < f.length; i += 5) {
-      const dx = f[i] - car.x, dz = f[i + 1] - car.z, r = Math.max(f[i + 3], f[i + 4]) + 45;
-      if (dx * dx + dz * dz < r * r) nearFoot.push(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
+    for (let i = 0; i + 4 < f.length; i += 5) {
+      const dx = f[i] - car.x, dz = f[i + 1] - car.z, r = Math.hypot(f[i + 3], f[i + 4]) + FOOT_R;
+      if (dx * dx + dz * dz < r * r) list.push(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
     }
   };
-  for (const c of chunks.values()) if (Math.abs((c.cx + 0.5) * CHUNK - car.x) < 110 && Math.abs((c.cz + 0.5) * CHUNK - car.z) < 110) add(c.foot);
-  for (const sg of segments.values()) add(sg.foot);
-}
-function collideBuildings() {
-  const fx = Math.sin(car.h), fz = Math.cos(car.h), RAD = 1.0;
-  for (const off of [1.25, -1.25]) {
-    const px = car.x + fx * off, pz = car.z + fz * off;
-    for (let i = 0; i < nearFoot.length; i += 5) {
-      const cs = Math.cos(nearFoot[i + 2]), sn = Math.sin(nearFoot[i + 2]), hx = nearFoot[i + 3], hz = nearFoot[i + 4];
-      const dx = px - nearFoot[i], dz = pz - nearFoot[i + 1];
-      const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
-      if (Math.abs(lx) > hx + RAD || Math.abs(lz) > hz + RAD) continue;
-      let nx, nz, pen;
-      const qx = clamp(lx, -hx, hx), qz = clamp(lz, -hz, hz), ox = lx - qx, oz = lz - qz, dist = Math.hypot(ox, oz);
-      if (dist > 1e-4) { if (dist >= RAD) continue; nx = ox / dist; nz = oz / dist; pen = RAD - dist; }
-      else if (hx - Math.abs(lx) < hz - Math.abs(lz)) { nx = Math.sign(lx) || 1; nz = 0; pen = hx - Math.abs(lx) + RAD; }
-      else { nx = 0; nz = Math.sign(lz) || 1; pen = hz - Math.abs(lz) + RAD; }
-      const wx = nx * cs + nz * sn, wz = -nx * sn + nz * cs; // back to world space
-      car.x += wx * pen; car.z += wz * pen;
-      const vn = car.vx * wx + car.vz * wz;
-      if (vn < 0) {
-        car.vx -= wx * vn * 1.3; car.vz -= wz * vn * 1.3;
-        car.vx *= 0.9; car.vz *= 0.9;
-        if (-vn > 3) { shake = Math.min(1, -vn * 0.07); thud(-vn); }
-      }
+  const W = FOOT_R + 110;
+  for (const c of chunks.values()) if (Math.abs((c.cx + 0.5) * CHUNK - car.x) < W && Math.abs((c.cz + 0.5) * CHUNK - car.z) < W) { add(c.foot); add(c.footS); }
+  for (const sg of segments.values()) { add(sg.foot); add(sg.footS); }
+  nearN = list.length / 5;
+  if (nearFoot.length < nearN * 9) { nearFoot = new Float64Array(nearN * 9 + 90); footStamp = new Int32Array(nearN + 10); }
+  for (let k = 0; k < nearN; k++) { // stored as a ready box: cx, cz, fx, fz, rx, rz, hl, hw, rad (h = +rot, hl = halfZ, hw = halfX)
+    const x = list[k * 5], z = list[k * 5 + 1], rot = list[k * 5 + 2], hx = list[k * 5 + 3], hz = list[k * 5 + 4], s = Math.sin(rot), c = Math.cos(rot), o = k * 9;
+    nearFoot[o] = x; nearFoot[o + 1] = z; nearFoot[o + 2] = s; nearFoot[o + 3] = c; nearFoot[o + 4] = c; nearFoot[o + 5] = -s; nearFoot[o + 6] = hz; nearFoot[o + 7] = hx; nearFoot[o + 8] = Math.hypot(hx, hz);
+    const r = nearFoot[o + 8];
+    for (let ix = Math.floor((x - r) / FOOT_CELL); ix <= Math.floor((x + r) / FOOT_CELL); ix++) for (let iz = Math.floor((z - r) / FOOT_CELL); iz <= Math.floor((z + r) / FOOT_CELL); iz++) {
+      const key = fkey(ix, iz); let a = footGrid.get(key);
+      if (!a) footGrid.set(key, a = []);
+      a.push(k);
     }
   }
 }
+const STATIC = { x: 0, z: 0, cx: 0, cz: 0, fx: 0, fz: 1, rx: 1, rz: 0, hl: 1, hw: 1, vx: 0, vz: 0, w: 0, invM: 0, invI: 0, touch: false };
+const _ct = { nx: 0, nz: 0, pen: 0, px: 0, pz: 0 };
+// collide one dynamic body against the static boxes; returns the largest impulse
+function collideStatics(o) {
+  if (!nearN) return 0;
+  footQuery++;
+  let jMax = 0;
+  const r = o.rad + 0.5;
+  for (let ix = Math.floor((o.cx - r) / FOOT_CELL); ix <= Math.floor((o.cx + r) / FOOT_CELL); ix++) for (let iz = Math.floor((o.cz - r) / FOOT_CELL); iz <= Math.floor((o.cz + r) / FOOT_CELL); iz++) {
+    const a = footGrid.get(fkey(ix, iz));
+    if (!a) continue;
+    for (let n = 0; n < a.length; n++) {
+      const k = a[n];
+      if (footStamp[k] === footQuery) continue;
+      footStamp[k] = footQuery;
+      const f = k * 9, dx = nearFoot[f] - o.cx, dz = nearFoot[f + 1] - o.cz, rr = nearFoot[f + 8] + o.rad;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      STATIC.cx = STATIC.x = nearFoot[f]; STATIC.cz = STATIC.z = nearFoot[f + 1];
+      STATIC.fx = nearFoot[f + 2]; STATIC.fz = nearFoot[f + 3]; STATIC.rx = nearFoot[f + 4]; STATIC.rz = nearFoot[f + 5]; STATIC.hl = nearFoot[f + 6]; STATIC.hw = nearFoot[f + 7];
+      if (obbContact(o, STATIC, _ct)) jMax = Math.max(jMax, resolve(o, STATIC, _ct));
+    }
+  }
+  return jMax;
+}
+
+// ---- the solver: player + NPCs within ACTIVE_R, sweep-and-prune on x, 4 iterations, statics last
+const solverBodies = [];
+let hitJ = 0, lastBumpToast = -9, lastThud = -9, wasTouching = false;
+function solveContacts() {
+  const B = solverBodies;
+  for (const o of B) { boxOf(o); o.touch = false; o.vx0 = o.vx; o.vz0 = o.vz; o.w0 = o.w; }
+  let jPlayer = 0;
+  for (let it = 0; it < 4; it++) {
+    B.sort((p, q) => (p.cx - p.rad) - (q.cx - q.rad));
+    for (let i = 0; i < B.length; i++) {
+      const A = B[i], xMax = A.cx + A.rad;
+      for (let k = i + 1; k < B.length; k++) {
+        const C = B[k];
+        if (C.cx - C.rad > xMax) break;
+        const dx = C.cx - A.cx, dz = C.cz - A.cz, rr = A.rad + C.rad;
+        if (dx * dx + dz * dz > rr * rr || !obbContact(A, C, _ct)) continue;
+        const j = resolve(A, C, _ct);
+        if (A === PB || C === PB) jPlayer += j;
+      }
+    }
+    // statics: the player, cops, and NPCs knocked loose (lane-following NPCs trust their lanes, so a kerb never frees them)
+    for (const o of B) if (o === PB || o.kind === 'cop' || o.mode === 'free' || o.mode === 'stalled') { const j = collideStatics(o); if (o === PB) jPlayer += j; }
+  }
+  return jPlayer;
+}
+// after the solve: NPCs on autopilot absorb small nudges; a real hit sets them free
+function settleNpc(o) {
+  if (!o.touch || (o.mode !== 'ai' && o.mode !== 'recover')) return;
+  const dv = Math.hypot(o.vx - o.vx0, o.vz - o.vz0), dw = Math.abs(o.w - o.w0);
+  if (dv < 1.2 && dw < 0.15) {
+    o.v = Math.max(0, o.vx * Math.sin(o.h) + o.vz * Math.cos(o.h));
+    o.w = o.w0;
+    if (o.kind === 'traffic') { // keep the solved position: back to road coordinates
+      roadQuery(o.x, o.z, _tq);
+      if (_tq.d !== Infinity) { o.s = _tq.s; o.lat = clamp(_tq.lat, o.lane0 - 0.5, o.lane0 + 0.5); }
+    }
+  } else { o.mode = 'free'; o.freeT = 0; o.calmT = 0; }
+}
+// free bodies coast: rolling drag, brakes after 0.4 s, sliding friction sideways, spin decays
+function freeStep(o, dt) {
+  o.freeT += dt;
+  let s = Math.sin(o.h), c = Math.cos(o.h);
+  let vF = o.vx * s + o.vz * c, vL = o.vx * c - o.vz * s;
+  vF *= Math.exp(-0.6 * dt);
+  if (o.freeT > 0.4 || o.mode === 'stalled') vF -= Math.sign(vF) * Math.min(Math.abs(vF), 6 * dt);
+  vL -= Math.sign(vL) * Math.min(Math.abs(vL), 8 * dt);
+  o.w *= Math.exp(-2.5 * dt);
+  if (Math.abs(o.w) < 0.02 && Math.abs(vF) < 0.3) o.w *= 0.5;
+  o.h += o.w * dt;
+  s = Math.sin(o.h); c = Math.cos(o.h);
+  o.vx = s * vF + c * vL; o.vz = c * vF - s * vL;
+  o.x += o.vx * dt; o.z += o.vz * dt;
+  o.v = vF;
+  if (Math.hypot(o.vx, o.vz) < 0.6 && Math.abs(o.w) < 0.1) o.calmT += dt; else o.calmT = 0;
+}
 function savePrev() { prev.x = car.x; prev.y = car.y; prev.z = car.z; prev.h = car.h; prev.pitch = car.pitch; prev.roll = car.roll; prev.steer = car.steer; prev.spin = car.spin; }
+function allNpcs() { return [...traffic, ...gridCars, ...chase.cops]; }
 function stepPhysics(dt) {
+  const t0 = performance.now();
   physAcc += dt;
+  const npcs = allNpcs(), act = [];
+  for (const o of npcs) { o.act = (o.x - car.x) ** 2 + (o.z - car.z) ** 2 < ACTIVE_R * ACTIVE_R; if (o.act) act.push(o); }
+  PB.hl = player.half.hl; PB.hw = player.half.hw; PB.oz = player.half.oz; setMass(PB, carSpec.mass ?? 1500);
   let n = 0;
-  while (physAcc >= PHYS_DT && n < 12) { savePrev(); physicsStep(PHYS_DT); physAcc -= PHYS_DT; n++; }
+  while (physAcc >= PHYS_DT && n < 12) {
+    savePrev();
+    for (const o of act) { o.px = o.x; o.pz = o.z; o.ph = o.h; }
+    physicsStep(PHYS_DT);
+    for (const o of act) npcStep(o, PHYS_DT);
+    // the player joins the solve as a body view
+    PB.x = car.x; PB.z = car.z; PB.h = car.h; PB.vx = car.vx; PB.vz = car.vz; PB.w = car.yawRate;
+    const x0 = car.x, z0 = car.z;
+    solverBodies.length = 0; solverBodies.push(PB, ...act);
+    const j = solveContacts();
+    car.x = PB.x; car.z = PB.z; car.vx = PB.vx; car.vz = PB.vz; car.yawRate = PB.w;
+    if (PB.touch && !wasTouching) { prev.x += car.x - x0; prev.z += car.z - z0; } // the first frame of an impact never shows overlap
+    wasTouching = PB.touch;
+    for (const o of act) settleNpc(o);
+    if (j > 300) playerHit(j);
+    physAcc -= PHYS_DT; n++;
+  }
   if (n === 12) physAcc = 0;
   alpha = physAcc / PHYS_DT;
+  stats.physMs = lerp(stats.physMs || 0, performance.now() - t0, 0.1);
+}
+function playerHit(j) {
+  car.slideT = Math.max(car.slideT, Math.min(0.8, j / 1500 * 0.12));
+  shake = Math.max(shake, Math.min(1, j / 9000));
+  hitJ = Math.max(hitJ, j);
+  if (j > 1500 && simT - lastThud > 0.25) { lastThud = simT; thud(j / 600); }
+  if (j > 4000 && simT - lastBumpToast > 1) { lastBumpToast = simT; toast('bump'); }
+}
+// NPCs are drawn at the same interpolated time as the player; pitch and roll follow the ground under the box
+const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4();
+let npcFrame = 0;
+function renderNpcs(a) {
+  npcFrame++;
+  const list = allNpcs();
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i], M = o.mesh;
+    if (!M || !M.visible) continue;
+    const x = lerp(o.px, o.x, a), z = lerp(o.pz, o.z, a), h = o.ph + wrapAngle(o.h - o.ph) * a;
+    if ((i + npcFrame) % 3 === 0 || o.pitch === undefined) {
+      const s = Math.sin(h), c = Math.cos(h), L = o.hl * 0.8, W = o.hw * 0.8;
+      const gF = (groundAt(x + s * L + c * W, z + c * L - s * W) + groundAt(x + s * L - c * W, z + c * L + s * W)) / 2;
+      const gB = (groundAt(x - s * L + c * W, z - c * L - s * W) + groundAt(x - s * L - c * W, z - c * L + s * W)) / 2;
+      const gl = (groundAt(x + c * W, z - s * W)), gr = groundAt(x - c * W, z + s * W);
+      o.pitch = -Math.atan2(gF - gB, 2 * L); o.roll = Math.atan2(gl - gr, 2 * W); o.gy = (gF + gB) / 2;
+    } else o.gy = lerp(o.gy, groundAt(x, z), 0.5);
+    M.position.set(x, o.gy + 0.02, z);
+    M.rotation.set(o.pitch, h, o.roll, 'YXZ');
+  }
+}
+function inView(x, z) {
+  _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _frustum.setFromProjectionMatrix(_pm);
+  return _frustum.containsPoint(_v4.set(x, groundAt(x, z) + 1, z));
 }
 const R = { x: 0, y: 0, z: 0, h: 0 }; // interpolated render pose
 function applyCarPose() {
@@ -996,27 +1238,44 @@ function applyCarPose() {
     w.pivot.position.y = player.R + clamp(car.comp[i], -0.12, 0.1);
   });
 }
+function placeCar(x, z, h, spd = 0) {
+  car.x = x; car.z = z; car.h = h; car.y = groundAt(x, z); car.yv = 0;
+  car.vx = Math.sin(h) * spd; car.vz = Math.cos(h) * spd; car.yawRate = 0; car.steer = 0; car.pitch = 0; car.roll = 0; car.pv = 0; car.rv = 0; car.slideT = 0;
+  roadQuery(x, z, _cq);
+  if (_cq.d !== Infinity) { car.s = _cq.s; car.lat = _cq.lat; car.d = _cq.d; } else car.d = 99;
+  savePrev(); camInit = false; wetTime = 0; footAt.dirty = true;
+}
+// back to the nearest street: the boulevard if it is close, else the nearest open-city street
 function returnToRoad() {
   const q = roadQuery(car.x, car.z, world.Q());
+  const spd = Math.min(Math.max(car.v, 0), 14);
+  if (q.d > 150) {
+    const p = world.nearestStreetPoint(car.x, car.z);
+    if (p) {
+      const h = Math.cos(p.h - car.h) >= 0 ? p.h : p.h + Math.PI, fx = Math.sin(h), fz = Math.cos(h);
+      placeCar(p.x - fz * LANE, p.z + fx * LANE, h, Math.min(spd, 8));
+      return 'back on the street';
+    }
+  }
   const s = q.d !== Infinity ? q.s : car.s;
   const p = roadPoint(s, LANE);
-  const spd = Math.min(Math.max(car.v, 0), 14);
-  car.x = p.x; car.z = p.z; car.h = p.h; car.y = groundAt(p.x, p.z); car.yv = 0;
-  car.vx = Math.sin(p.h) * spd; car.vz = Math.cos(p.h) * spd; car.yawRate = 0; car.steer = 0; car.pitch = 0; car.roll = 0; car.pv = 0; car.rv = 0;
-  car.s = s; car.lat = LANE; car.d = LANE; savePrev(); camInit = false; wetTime = 0;
+  placeCar(p.x, p.z, p.h, spd);
+  car.s = s; car.lat = LANE; car.d = LANE;
+  return 'back on the road';
 }
 // ---------------------------------------------------------------------------
 // The living city: signals, two-way traffic, pedestrians, police chases
 // ---------------------------------------------------------------------------
-const BLOCK = K.BLOCK, CITY_SPEED = 15.6; // 35 mph in town
+const CITY_SPEED = 15.6;
+const xingHalf = (m) => (world.xingHalf ? world.xingHalf(m) : K.GRID_HALF); // half-width of the cross street at crossing m // 35 mph in town
 const SIG_CYCLE = 26;
 function signalState(m) { const t = (simT + m * 7.3 + 1000 * SIG_CYCLE) % SIG_CYCLE; return t < 15 ? 'g' : t < 18 ? 'y' : 'r'; }
 const isCityAt = (s) => { const i = clamp(Math.floor(s / STEP), 0, road.nFinal - 1); return world.citySide(road.zs[i], 1); };
 // distance (along travel direction `dir`) to the next stop line this car must respect, or Infinity
 function stopLineGap(s, dir, v) {
-  const m = dir > 0 ? Math.ceil((s + 9) / BLOCK) : Math.floor((s - 9) / BLOCK);
-  const stopS = m * BLOCK - dir * 8.6, d = (stopS - s) * dir;
-  if (d < 0.5 || d > 140 || !isCityAt(m * BLOCK)) return Infinity;
+  const m = world.xingNext(s, dir), xs = world.xingS(m);
+  const stopS = xs - dir * (xingHalf(m) + 3.4), d = (stopS - s) * dir;
+  if (d < 0.5 || d > 140 || !isCityAt(xs) || !world.xingSig(m)) return Infinity;
   const st = signalState(m);
   if (st === 'g' || (st === 'y' && d < v * 1.3)) return Infinity;
   return d;
@@ -1031,14 +1290,19 @@ const LAMP_ON = [new THREE.Color(6, 0.4, 0.3), new THREE.Color(6, 3.2, 0.3), new
 const _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _e4 = new THREE.Euler(), _v4 = new THREE.Vector3(), _s4 = new THREE.Vector3(1, 1, 1);
 function updateSignals() {
   let n = 0;
-  const m0 = Math.floor(car.s / BLOCK) - 2;
-  for (let m = Math.max(1, m0); m < m0 + 7 && n < 180; m++) {
-    const sb = m * BLOCK;
-    if (sb / STEP >= road.nFinal - 4 || !isCityAt(sb)) continue;
-    const st = signalState(m);
+  const m0 = world.xingNear(car.s).m - 2;
+  for (let m = Math.max(1, m0); m < m0 + 8 && n < 180; m++) {
+    const sb = world.xingS(m);
+    if (sb / STEP >= road.nFinal - 4 || !isCityAt(sb) || !world.xingSig(m)) continue;
+    const st = signalState(m), xh = xingHalf(m), xj = world.xingJ ? world.xingJ(m) : -1;
     for (const side of [1, -1]) {
+      if (!world.citySide(roadPoint(sb).z, side)) continue;
+      if (xj !== -1) { // in the open city the poles stand only where a cross street meets this side (as gen.js builds them)
+        const q = roadPoint(sb, side * 20), i = Math.floor(q.x / CHUNK);
+        if (!(world.edgeOn(1, i, xj) || world.edgeOn(1, i + side, xj) || world.edgeOn(1, i - side, xj))) continue;
+      }
       for (const hl of [LANE, K.LANE2]) {
-        const hd = roadPoint(sb - side * 7.4, side * hl), lz = -side * 0.21, cs = Math.cos(hd.h), sn = Math.sin(hd.h);
+        const hd = roadPoint(sb - side * (xh + 2.2), side * hl), lz = -side * 0.21, cs = Math.cos(hd.h), sn = Math.sin(hd.h);
         [['r', 0.82], ['y', 0.42], ['g', 0.02]].forEach(([k, dy], j) => {
           _v4.set(hd.x + lz * sn, hd.y + 0.17 + 4.7 + dy + 0.12, hd.z + lz * cs);
           _q4.setFromEuler(_e4.set(0, hd.h, 0));
@@ -1054,104 +1318,205 @@ function updateSignals() {
   if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
 }
 
-// ---- two-way traffic: follows the car ahead, stops at red lights
+// ---- two-way traffic: follows the car ahead, stops at red lights. Think per frame, move per physics step.
+const _tq = world.Q();
+// distance ahead to the nearest body roughly in front of o (along heading h), within a lane-wide corridor
+function bodyGapAhead(o, h, maxD, corridor = 2.2) {
+  const fx = Math.sin(h), fz = Math.cos(h);
+  let gap = Infinity, v = 0;
+  const test = (q, qv) => {
+    if (q === o) return;
+    const dx = q.x - o.x, dz = q.z - o.z, a = dx * fx + dz * fz;
+    if (a <= 0 || a > maxD) return;
+    if (Math.abs(dx * fz - dz * fx) > corridor + (q.hw || 1) - 1) return;
+    const d = a - (q.hl || 2.2) + 2.2;
+    if (d < gap) { gap = d; v = qv; }
+  };
+  test(car, Math.max(0, car.vx * fx + car.vz * fz));
+  for (const q of traffic) if (q.mode !== 'ai' || q.lane !== o.lane) test(q, q.mode === 'ai' ? q.v * Math.cos(q.h - h) : 0);
+  for (const q of gridCars) test(q, q.mode === 'ai' ? q.v * Math.cos(q.h - h) : 0);
+  for (const q of chase.cops) test(q, q.v || 0);
+  return [gap, v];
+}
+function trafficPose(t) { // pose on the lane from (s, lat)
+  const p = roadPoint(t.s, t.lat);
+  t.x = p.x; t.z = p.z; t.h = p.h + (t.lane < 0 ? Math.PI : 0);
+}
+function trafficThink(t, dt) {
+  const dir = t.lane;
+  if (t.mode !== 'ai') { // knocked loose: keep road coordinates up to date for despawn and other drivers
+    roadQuery(t.x, t.z, _tq); if (_tq.d !== Infinity) { t.s = _tq.s; t.lat = _tq.lat; }
+    return;
+  }
+  let gap = Infinity, leadV = 0;
+  for (const o of traffic) if (o !== t && o.mode === 'ai' && o.lane === t.lane && Math.abs(o.lat - t.lat) < 1.2) { const d = (o.s - t.s) * dir; if (d > 0 && d < gap) { gap = d; leadV = o.v; } }
+  if (Math.abs(car.lat - t.lat) < 2 && car.d < ROAD_EDGE + 1) { const d = (car.s - t.s) * dir; if (d > 0 && d < gap) { gap = d; leadV = Math.max(0, car.v * dir); } }
+  if (t.act) { const [g2, v2] = bodyGapAhead(t, t.h, 60); if (g2 < gap) { gap = g2; leadV = v2; } }
+  gap = Math.min(gap, stopLineGap(t.s, dir, t.v));
+  const limit = isCityAt(t.s) ? Math.min(t.v0, CITY_SPEED) : t.v0;
+  t.want = Math.min(limit, Math.sqrt(2 * 4 * Math.max(0, gap - 7)), gap < 25 ? leadV + (gap - 9) * 0.4 : Infinity);
+  if (!t.act) { // far away: kinematic, per frame, never free
+    t.v = Math.max(0, t.v + clamp(t.want - t.v, -7 * dt, 2.4 * dt));
+    t.s += t.v * dir * dt; trafficPose(t);
+    t.px = t.x; t.pz = t.z; t.ph = t.h; t.vx = Math.sin(t.h) * t.v; t.vz = Math.cos(t.h) * t.v; t.w = 0;
+  }
+}
+function trafficStep(t, dt) {
+  if (t.mode === 'ai') {
+    t.v = Math.max(0, t.v + clamp(t.want - t.v, -7 * dt, 2.4 * dt));
+    const x0 = t.x, z0 = t.z, h0 = t.h;
+    t.s += t.v * t.lane * dt; trafficPose(t);
+    t.vx = (t.x - x0) / dt; t.vz = (t.z - z0) / dt; t.w = wrapAngle(t.h - h0) / dt;
+  } else if (t.mode === 'recover') {
+    const r = t.rec; r.t += dt;
+    const k = smooth(r.t / 1.2), p = roadPoint(t.s, t.lat), ph = p.h + (t.lane < 0 ? Math.PI : 0);
+    const nx = lerp(r.x, p.x, k), nz = lerp(r.z, p.z, k), nh = r.h + wrapAngle(ph - r.h) * k;
+    t.vx = (nx - t.x) / dt; t.vz = (nz - t.z) / dt; t.w = wrapAngle(nh - t.h) / dt;
+    t.x = nx; t.z = nz; t.h = nh;
+    if (r.t >= 1.2) { t.mode = 'ai'; t.v = 0; t.rec = null; }
+  } else {
+    freeStep(t, dt);
+    if (t.mode === 'free' && t.calmT > 1) { // settled: back into the lane if it is roughly lined up, else it stays put
+      roadQuery(t.x, t.z, _tq);
+      const lane = t.lane0, roadH = Math.atan2(_tq.dx, _tq.dz) + (t.lane < 0 ? Math.PI : 0);
+      if (_tq.d !== Infinity && Math.abs(_tq.lat - lane) < 1.4 && Math.abs(wrapAngle(t.h - roadH)) < 0.5) {
+        t.mode = 'recover'; t.s = _tq.s; t.lat = lane; t.rec = { x: t.x, z: t.z, h: t.h, t: 0 }; t.vx = t.vz = t.w = 0;
+      } else { t.mode = 'stalled'; t.stallT = 0; }
+    }
+  }
+}
+// a spot is clear if no car body (or the player) is within d metres
+function spotClear(x, z, d = 9) {
+  if ((car.x - x) ** 2 + (car.z - z) ** 2 < d * d) return false;
+  for (const o of allNpcs()) if ((o.x - x) ** 2 + (o.z - z) ** 2 < d * d) return false;
+  return true;
+}
+function spawnTraffic(s, lat, lane, v0, mode = 'ai') {
+  const mesh = trafficPool.pop(); mesh.visible = true;
+  const t = { s, lane, lat, lane0: lat, v: v0, v0, want: v0, x: 0, z: 0, h: 0 };
+  trafficPose(t); initBody(t, 'traffic', mesh, 1400);
+  t.vx = Math.sin(t.h) * v0; t.vz = Math.cos(t.h) * v0;
+  t.mode = mode; traffic.push(t);
+  return t;
+}
+function despawnNpc(list, pool, i) { const o = list[i]; o.mesh.visible = false; pool.push(o.mesh); list.splice(i, 1); }
 function updateTraffic(dt) {
   const city = isCityAt(car.s);
   for (let i = traffic.length - 1; i >= 0; i--) {
-    const t = traffic[i], dir = t.lane;
+    const t = traffic[i];
+    t.act = (t.x - car.x) ** 2 + (t.z - car.z) ** 2 < ACTIVE_R * ACTIVE_R;
     const rel = t.s - car.s;
-    if (rel < -160 || rel > 640 || t.s / STEP >= road.nFinal - 3 || t.s < 4) { t.mesh.visible = false; trafficPool.push(t.mesh); traffic.splice(i, 1); continue; }
-    let gap = Infinity, leadV = 0;
-    for (const o of traffic) if (o !== t && o.lane === t.lane && o.lat === t.lat) { const d = (o.s - t.s) * dir; if (d > 0 && d < gap) { gap = d; leadV = o.v; } }
-    if (Math.abs(car.lat - t.lat) < 2 && car.d < ROAD_EDGE + 1) { const d = (car.s - t.s) * dir; if (d > 0 && d < gap) { gap = d; leadV = Math.max(0, car.v * dir); } }
-    gap = Math.min(gap, stopLineGap(t.s, dir, t.v));
-    const limit = isCityAt(t.s) ? Math.min(t.v0, CITY_SPEED) : t.v0;
-    const want = Math.min(limit, Math.sqrt(2 * 4 * Math.max(0, gap - 7)), gap < 25 ? leadV + (gap - 9) * 0.4 : Infinity);
-    t.v += clamp(want - t.v, -7 * dt, 2.4 * dt);
-    t.v = Math.max(0, t.v);
-    t.s += t.v * dir * dt;
-    const p = roadPoint(t.s, t.lat);
-    t.mesh.position.set(p.x, p.y + 0.02, p.z); t.mesh.rotation.y = p.h + (dir < 0 ? Math.PI : 0);
-    t.x = p.x; t.z = p.z;
-    const dx = t.x - car.x, dz = t.z - car.z;
-    if (dx * dx + dz * dz < 7 && !t.hit) {
-      t.hit = true; const imp = Math.hypot(car.vx, car.vz);
-      car.vx *= 0.4; car.vz *= 0.4; t.v *= 0.3; shake = Math.min(1, 0.3 + imp * 0.03); thud(10 + imp); toast('bump');
+    if (rel < -160 || rel > 640 || t.s / STEP >= road.nFinal - 3 || t.s < 4) { despawnNpc(traffic, trafficPool, i); continue; }
+    if (t.mode === 'stalled') { // a wreck in the road: cleared away once nobody is looking
+      t.stallT += dt;
+      const d2 = (t.x - car.x) ** 2 + (t.z - car.z) ** 2;
+      if ((d2 > 90 * 90 || t.stallT > 20) && !inView(t.x, t.z)) { despawnNpc(traffic, trafficPool, i); continue; }
     }
-    if (t.hit && dx * dx + dz * dz > 40) t.hit = false;
+    trafficThink(t, dt);
   }
-  // keep a few cars around in each lane; more in town
+  // keep a few cars around in each lane; more in town. The boulevard only matters when you are on it.
+  if (car.d > 300) return;
   for (const lane of [1, -1]) {
     const want = city ? (MOBILE ? 6 : 8) : 3;
     if (traffic.filter((t) => t.lane === lane).length >= want || !trafficPool.length || trafficRng() > dt * 2) continue;
     const s = lane > 0 ? car.s + (trafficRng() < 0.75 ? 160 + trafficRng() * 300 : -110 - trafficRng() * 40) : car.s + 220 + trafficRng() * 300;
     const lat = lane * (trafficRng() < 0.5 ? LANE : K.LANE2); // inner (passing) or outer (slow) lane
-    if (s / STEP >= road.nFinal - 4 || s < 10 || traffic.some((t) => t.lat === lat && Math.abs(t.s - s) < 30)) continue;
-    const mesh = trafficPool.pop(); mesh.visible = true;
-    const v0 = (city ? 14 : 20) + trafficRng() * 6 + (Math.abs(lat) === LANE ? 3 : 0);
-    traffic.push({ s, lane, lat, v: v0, v0, mesh, x: 0, z: 0, hit: false });
+    if (s / STEP >= road.nFinal - 4 || s < 10 || traffic.some((t) => Math.abs(t.lat - lat) < 1 && Math.abs(t.s - s) < 30)) continue;
+    const p = roadPoint(s, lat);
+    if (!spotClear(p.x, p.z)) continue;
+    spawnTraffic(s, lat, lane, (city ? 14 : 20) + trafficRng() * 6 + (Math.abs(lat) === LANE ? 3 : 0));
   }
 }
 
-// ---- back-street traffic: cars on the city grid (every CHUNK metres), turning at the corners
-const gridCars = [], _gg = world.Q();
-function gridOK(x, z) { // mirrors gen.js gridPt(): in town, clear of the boulevard and the beach
-  roadQuery(x, z, _gg);
-  if (_gg.d < 47) return false;
-  const dz = world.districtAt(z);
-  if (dz === 'coast' || dz === 'causeway' || world.baseH(x, z) < 1.0) return false;
-  return (x - world.roadXAtZ(z)) * world.OCEAN_SIDE <= world.coastDist(z) - 70;
+// ---- back-street traffic: cars on the city street lattice, turning at the corners (bicycle steering)
+const gridCars = [], nodeRes = new Map();
+function legAt(x, z, dx, dz) {
+  const L = world.gridLeg(x, z, dx, dz);
+  if (!L) return null;
+  return { x0: x, z0: z, dx, dz, x1: L.x1, z1: L.z1, len: L.len, art: L.art, lanes: L.lanes && L.lanes.length ? L.lanes : [LANE], v0: L.v0 || 11 };
 }
-const gridLegOK = (x, z, dx, dz) => gridOK(x + dx * CHUNK * 0.5, z + dz * CHUNK * 0.5) && gridOK(x + dx * CHUNK, z + dz * CHUNK);
+function chooseNextLeg(c) {
+  const L = c.leg, opts = [];
+  for (const [dx, dz, turn] of [[L.dx, L.dz, 0], [-L.dz, L.dx, 1], [L.dz, -L.dx, 1]]) {
+    const n = legAt(L.x1, L.z1, dx, dz);
+    if (!n) continue;
+    const w = turn === 0 ? (L.art && n.art ? 6 : 2) : (n.art && !L.art ? 2 : 1);
+    opts.push([n, w]);
+  }
+  if (!opts.length) { const back = legAt(L.x1, L.z1, -L.dx, -L.dz); c.next = back; return; }
+  let tot = 0; for (const o of opts) tot += o[1];
+  let r = trafficRng() * tot;
+  for (const o of opts) { r -= o[1]; if (r <= 0) { c.next = o[0]; return; } }
+  c.next = opts[opts.length - 1][0];
+}
+const laneOff = (leg, i) => leg.lanes[Math.min(i, leg.lanes.length - 1)];
+function legPoint(leg, s, lane) { const lo = laneOff(leg, lane); return [leg.x0 + leg.dx * s - leg.dz * lo, leg.z0 + leg.dz * s + leg.dx * lo]; }
+function gridThink(c, dt) {
+  if (c.mode !== 'ai') return;
+  if (!c.next) chooseNextLeg(c);
+  const L = c.leg, sCur = (c.x - L.x0) * L.dx + (c.z - L.z0) * L.dz, toNode = L.len - sCur;
+  let want = c.v0;
+  if (c.next && (c.next.dx !== L.dx || c.next.dz !== L.dz) && toNode < 30) want = Math.min(want, 5.5 + Math.max(0, toNode - 8) * 0.35); // slow for the turn
+  if (toNode < 16 && toNode > -4) { // one car at a time through a junction: whoever got there first
+    const nk = L.x1 * 1e6 + L.z1, own = nodeRes.get(nk);
+    if (own && own !== c && own.mesh.visible && gridCars.includes(own) && Math.hypot(own.x - L.x1, own.z - L.z1) < 15) want = Math.min(want, Math.max(0, (toNode - 9.5) * 0.9));
+    else nodeRes.set(nk, c);
+  }
+  const [gap, leadV] = bodyGapAhead(c, c.h, 26);
+  if (gap < 26) want = Math.min(want, Math.max(0, (gap - 7.5) * 0.8), leadV + Math.max(0, gap - 9) * 0.5);
+  c.want = want;
+  if (!c.act) { c.px = c.x; c.pz = c.z; c.ph = c.h; gridDrive(c, dt); c.px = c.x; c.pz = c.z; c.ph = c.h; }
+}
+function gridDrive(c, dt) { // follow the lane with a bicycle model: the car turns, it never slides sideways
+  c.v = Math.max(0, c.v + clamp(c.want - c.v, -8 * dt, 2.5 * dt));
+  let L = c.leg, sCur = (c.x - L.x0) * L.dx + (c.z - L.z0) * L.dz;
+  if (sCur >= L.len && c.next) { c.leg = L = c.next; c.next = null; c.li = Math.min(c.li, L.lanes.length - 1); sCur = (c.x - L.x0) * L.dx + (c.z - L.z0) * L.dz; c.v0 = L.v0 * c.vk; }
+  const look = 4 + c.v * 0.45, sa = sCur + look;
+  const [tx, tz] = sa <= L.len || !c.next ? legPoint(L, Math.min(sa, L.len + 4), c.li) : legPoint(c.next, sa - L.len, c.li);
+  const err = wrapAngle(Math.atan2(tx - c.x, tz - c.z) - c.h), lim = Math.max(0.3, c.v) * Math.tan(0.5) / 2.7 * dt;
+  const dh = clamp(err, -lim, lim);
+  c.h += dh; c.w = dh / dt;
+  c.vx = Math.sin(c.h) * c.v; c.vz = Math.cos(c.h) * c.v;
+  c.x += c.vx * dt; c.z += c.vz * dt;
+}
+function gridStep(c, dt) {
+  if (c.mode === 'ai') gridDrive(c, dt);
+  else { freeStep(c, dt); if (c.mode === 'free' && c.calmT > 1) { c.mode = 'stalled'; c.stallT = 0; } }
+}
+function spawnGridCar(ix, iz, leg, v0, lane, mode = 'ai') {
+  const mesh = gridPool.pop(); mesh.visible = true;
+  const [x, z] = legPoint(leg, 0, lane);
+  const c = { leg, next: null, li: lane, x, z, h: Math.atan2(leg.dx, leg.dz), v: v0, v0, vk: v0 / leg.v0, want: v0 };
+  initBody(c, 'grid', mesh, 1400);
+  c.vx = Math.sin(c.h) * v0; c.vz = Math.cos(c.h) * v0; c.mode = mode;
+  gridCars.push(c);
+  return c;
+}
 function updateGridCars(dt) {
   for (let i = gridCars.length - 1; i >= 0; i--) {
     const c = gridCars[i];
-    const ddx = c.rx - car.x, ddz = c.rz - car.z;
-    if (ddx * ddx + ddz * ddz > 330 * 330) { c.mesh.visible = false; gridPool.push(c.mesh); gridCars.splice(i, 1); continue; }
-    // slow for the player (and stop rather than drive through them)
-    const fx = c.dx, fz = c.dz, ahead = -ddx * fx + -ddz * fz, side = Math.abs(-ddx * fz + ddz * fx);
-    let want = c.v0;
-    if (ahead > 0 && ahead < 22 && side < 3) want = Math.max(0, (ahead - 7) * 0.8);
-    for (const o of gridCars) { // and for the car in front on the same street
-      if (o === c || o.dx !== c.dx || o.dz !== c.dz) continue;
-      const a = (o.x - c.x) * fx + (o.z - c.z) * fz, l = Math.abs((o.x - c.x) * fz - (o.z - c.z) * fx);
-      if (a > 0 && a < 20 && Math.abs(o.lo - c.lo) < 1) want = Math.min(want, Math.max(0, (a - 8) * 0.8));
-    }
-    c.v += clamp(want - c.v, -8 * dt, 2.5 * dt);
-    c.x += c.dx * c.v * dt; c.z += c.dz * c.v * dt;
-    if ((c.x - c.nx) * c.dx + (c.z - c.nz) * c.dz >= 0) { // at the next corner: straight on, or turn
-      c.x = c.nx; c.z = c.nz;
-      const opts = [];
-      if (gridLegOK(c.x, c.z, c.dx, c.dz)) opts.push([c.dx, c.dz], [c.dx, c.dz]);
-      if (gridLegOK(c.x, c.z, -c.dz, c.dx)) opts.push([-c.dz, c.dx]);
-      if (gridLegOK(c.x, c.z, c.dz, -c.dx)) opts.push([c.dz, -c.dx]);
-      const [nx, nz] = opts.length ? opts[(trafficRng() * opts.length) | 0] : [-c.dx, -c.dz];
-      c.dx = nx; c.dz = nz; c.nx = c.x + nx * CHUNK; c.nz = c.z + nz * CHUNK;
-    }
-    // drive on the right: offset from the street's centre line
-    const tx = c.x - c.dz * c.lo, tz = c.z + c.dx * c.lo, k = 1 - Math.exp(-dt * 6); // its lane: inner or outer of the four
-    c.rx += (tx - c.rx) * k; c.rz += (tz - c.rz) * k;
-    c.h += wrapAngle(Math.atan2(c.dx, c.dz) - c.h) * (1 - Math.exp(-dt * 5));
-    c.mesh.position.set(c.rx, groundAt(c.rx, c.rz) + 0.05, c.rz); c.mesh.rotation.y = c.h;
-    const hx = c.rx - car.x, hz = c.rz - car.z;
-    if (hx * hx + hz * hz < 7 && !c.hit) {
-      c.hit = true; const imp = Math.hypot(car.vx, car.vz);
-      car.vx *= 0.4; car.vz *= 0.4; c.v = 0; shake = Math.min(1, 0.3 + imp * 0.03); thud(10 + imp); toast('bump');
-    }
-    if (c.hit && hx * hx + hz * hz > 40) c.hit = false;
+    const d2 = (c.x - car.x) ** 2 + (c.z - car.z) ** 2;
+    c.act = d2 < ACTIVE_R * ACTIVE_R;
+    if (d2 > 330 * 330 || (c.mode !== 'ai' && d2 > 90 * 90 && !inView(c.x, c.z))) { despawnNpc(gridCars, gridPool, i); continue; }
+    gridThink(c, dt);
   }
-  // spawn on a street corner out of the player's immediate view
+  if (nodeRes.size > 400) nodeRes.clear();
+  // spawn at a street corner out of the player's immediate view
   if (!gridPool.length || trafficRng() > dt * 3) return;
-  const ix = Math.round((car.x + (trafficRng() - 0.5) * 440) / CHUNK) * CHUNK, iz = Math.round((car.z + (trafficRng() - 0.4) * 440) / CHUNK) * CHUNK;
+  const n = world.snapNode(car.x + (trafficRng() - 0.5) * 440, car.z + (trafficRng() - 0.4) * 440), ix = n.x, iz = n.z;
   const dd = Math.hypot(ix - car.x, iz - car.z);
-  if (dd < 70 || dd > 300 || !gridOK(ix, iz) || gridCars.some((o) => Math.hypot(o.x - ix, o.z - iz) < 20)) return;
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => gridLegOK(ix, iz, dx, dz));
-  if (!dirs.length) return;
-  const [dx, dz] = dirs[(trafficRng() * dirs.length) | 0];
-  const mesh = gridPool.pop(); mesh.visible = true;
-  const v0 = 9 + trafficRng() * 4;
-  const lo = trafficRng() < 0.5 ? LANE : K.LANE2;
-  gridCars.push({ lo, x: ix, z: iz, dx, dz, nx: ix + dx * CHUNK, nz: iz + dz * CHUNK, rx: ix - dz * lo, rz: iz + dx * lo, h: Math.atan2(dx, dz), v: v0, v0, mesh, hit: false });
+  if (dd < 70 || dd > 300 || gridCars.some((o) => Math.hypot(o.x - ix, o.z - iz) < 20)) return;
+  const legs = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => legAt(ix, iz, dx, dz)).filter(Boolean);
+  if (!legs.length) return;
+  const leg = legs[(trafficRng() * legs.length) | 0], lane = (trafficRng() * leg.lanes.length) | 0;
+  const [x, z] = legPoint(leg, 0, lane);
+  if (!spotClear(x, z, 8)) return;
+  spawnGridCar(ix, iz, leg, leg.v0 * (0.85 + trafficRng() * 0.3), lane);
+}
+function npcStep(o, dt) {
+  if (o.kind === 'traffic') trafficStep(o, dt);
+  else if (o.kind === 'grid') gridStep(o, dt);
+  else copStep(o, dt);
 }
 
 // ---- pedestrians: instanced people on the sidewalks, crossing at crosswalks on red
@@ -1178,10 +1543,10 @@ function spawnPed(p, near) {
   let s = car.s + (near ? (pedRng() - 0.4) * 300 : (pedRng() < 0.5 ? 200 : -150) + pedRng() * 60);
   if (world.intersectionDist(s) < 10) s += 12;
   p.s = s; p.side = side; p.lat = side * (ROAD_EDGE + 0.9 + pedRng() * 2.1); p.dir = pedRng() < 0.5 ? -1 : 1;
-  p.speed = 1.0 + pedRng() * 0.7; p.phase = pedRng() * 6; p.cross = null; p.dodge = 0; p.alive = isCityAt(s) && world.citySide(roadPoint(s).z, side);
+  p.speed = 1.0 + pedRng() * 0.7; p.phase = pedRng() * 6; p.cross = null; p.dodge = 0; p.alive = car.d < 150 && isCityAt(s) && world.citySide(roadPoint(s).z, side);
 }
 function updatePeds(dt) {
-  if (!isCityAt(car.s) && !peds.list.some((p) => p.alive)) { peds.body.count = peds.head.count = 0; return; }
+  if ((!isCityAt(car.s) || car.d > 150) && !peds.list.some((p) => p.alive)) { peds.body.count = peds.head.count = 0; return; }
   while (peds.list.length < PED_MAX) {
     const p = { body: CLOTHES[(pedRng() * CLOTHES.length) | 0], skin: SKIN[(pedRng() * SKIN.length) | 0], scale: 0.92 + pedRng() * 0.16 };
     spawnPed(p, true); peds.list.push(p);
@@ -1227,7 +1592,7 @@ function updatePeds(dt) {
     } else {
       p.s += p.dir * p.speed * dt;
       const id = world.intersectionDist(p.s);
-      if (id < 6.7 && id > 6.2 && signalState(Math.round(p.s / BLOCK)) === 'r' && pedRng() < 0.6) p.cross = { to: -p.side * (ROAD_EDGE + 1.4) };
+      if (id < 6.7 && id > 6.2 && pedRng() < 0.6 && (() => { const x = world.xingNear(p.s); return x.sig && signalState(x.m) === 'r'; })()) p.cross = { to: -p.side * (ROAD_EDGE + 1.4) };
       else if (id < 5.4) p.dir = -p.dir; // no sidewalk across the side street: turn around
     }
     if (p.dodge > 0) { p.dodge -= dt; p.lat += Math.sign(p.lat || 1) * 3.5 * dt; }
@@ -1265,6 +1630,7 @@ const copRed = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 0.3, 0.2)
 const copPool = Array.from({ length: 4 }, () => {
   const rig = carsLib.buildProcedural(CARS.find((c) => c.id === 'gran'), { lod: true, paint: copPaint });
   rig.car.remove(rig.beam, rig.beam.target);
+  rig.car.userData.half = carHalf(rig); rig.car.rotation.order = 'YXZ';
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.36, 1.6), new THREE.MeshStandardMaterial({ color: 0xf4f1ec, roughness: 0.4 })); door.position.set(0, 0.6, 0); rig.car.add(door);
   const r = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.22), copRed), b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.22), copBlue);
   r.position.set(0.28, 1.36, -0.15); b.position.set(-0.28, 1.36, -0.15); rig.car.add(r, b);
@@ -1285,20 +1651,31 @@ function setChase(on) {
 function spawnCop() {
   const rig = copPool.find((r) => !chase.cops.some((c) => c.rig === r));
   if (!rig) return;
-  const k = chase.cops.length, p = roadPoint(Math.max(20, car.s - 80 - k * 22), (k % 2 ? -1 : 1) * LANE);
-  chase.cops.push({ rig, x: p.x, z: p.z, h: p.h, v: Math.max(18, Math.hypot(car.vx, car.vz)), hit: 0 });
+  let k = chase.cops.length, p = null;
+  for (let tries = 0; tries < 8; tries++) { // a free spot on the road behind the player
+    const q = roadPoint(Math.max(20, car.s - 80 - k * 22 - tries * 14), (k % 2 ? -1 : 1) * LANE);
+    if (spotClear(q.x, q.z, 7)) { p = q; break; }
+  }
+  if (!p) return;
+  const c = { rig, x: p.x, z: p.z, h: p.h, v: Math.max(18, Math.hypot(car.vx, car.vz)), hit: 0, want: 0, tx: p.x, tz: p.z };
+  initBody(c, 'cop', rig.mesh, 1800);
+  c.vx = Math.sin(c.h) * c.v; c.vz = Math.cos(c.h) * c.v;
+  chase.cops.push(c);
   rig.mesh.visible = true;
 }
-function collideCircle(o, rad) { // push a moving body (x, z, v, h) out of building footprints
-  for (let i = 0; i < nearFoot.length; i += 5) {
-    const cs = Math.cos(nearFoot[i + 2]), sn = Math.sin(nearFoot[i + 2]), hx = nearFoot[i + 3], hz = nearFoot[i + 4];
-    const dx = o.x - nearFoot[i], dz = o.z - nearFoot[i + 1], lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
-    if (Math.abs(lx) > hx + rad || Math.abs(lz) > hz + rad) continue;
-    const qx = clamp(lx, -hx, hx), qz = clamp(lz, -hz, hz), ox = lx - qx, oz = lz - qz, d = Math.hypot(ox, oz);
-    if (d >= rad && d > 1e-4) continue;
-    const nx = d > 1e-4 ? ox / d : Math.sign(lx) || 1, nz = d > 1e-4 ? oz / d : 0, pen = d > 1e-4 ? rad - d : hx - Math.abs(lx) + rad;
-    o.x += (nx * cs + nz * sn) * pen; o.z += (-nx * sn + nz * cs) * pen; o.v *= 0.6;
+function copStep(c, dt) {
+  if (c.mode === 'free' || c.mode === 'stalled') {
+    freeStep(c, dt);
+    if (c.freeT > 0.8) { c.mode = 'ai'; c.v = Math.max(0, c.vx * Math.sin(c.h) + c.vz * Math.cos(c.h)); c.w = 0; }
+    return;
   }
+  const turn = wrapAngle(Math.atan2(c.tx - c.x, c.tz - c.z) - c.h), yawMax = 1.9 / (1 + c.v / 30);
+  const dh = clamp(turn, -yawMax * dt, yawMax * dt);
+  c.h += dh; c.w = dh / dt;
+  c.v += clamp(c.want - c.v, -10 * dt, 9 * dt);
+  if (Math.abs(turn) > 1.2) c.v = Math.max(8, c.v - 12 * dt);
+  c.vx = Math.sin(c.h) * c.v; c.vz = Math.cos(c.h) * c.v;
+  c.x += c.vx * dt; c.z += c.vz * dt;
 }
 function updateChase(dt) {
   if (!chase.on) return;
@@ -1308,28 +1685,16 @@ function updateChase(dt) {
   let minD = Infinity, nearest = null;
   for (const c of chase.cops) {
     const ahead = Math.min(1.2, Math.hypot(car.x - c.x, car.z - c.z) / 40);
-    const tx = car.x + car.vx * 0.5 * ahead, tz = car.z + car.vz * 0.5 * ahead;
-    const dx = tx - c.x, dz = tz - c.z, dist = Math.hypot(dx, dz);
-    const turn = wrapAngle(Math.atan2(dx, dz) - c.h), yawMax = 1.9 / (1 + c.v / 30);
-    c.h += clamp(turn, -yawMax * dt, yawMax * dt);
-    const want = dist > 30 ? Math.min(60, pv + 14) : Math.min(60, pv + 4);
-    c.v += clamp(want - c.v, -10 * dt, 9 * dt);
-    if (Math.abs(turn) > 1.2) c.v = Math.max(8, c.v - 12 * dt);
-    c.x += Math.sin(c.h) * c.v * dt; c.z += Math.cos(c.h) * c.v * dt;
-    collideCircle(c, 1.2);
-    const gx = c.x - car.x, gz = c.z - car.z, gd = Math.hypot(gx, gz);
-    if (gd < 3.0) { // contact: shove both apart
-      const nx = gx / (gd || 1), nz = gz / (gd || 1), pen = 3.0 - gd;
-      c.x += nx * pen * 0.5; c.z += nz * pen * 0.5; car.x -= nx * pen * 0.5; car.z -= nz * pen * 0.5;
-      const rel = (car.vx - Math.sin(c.h) * c.v) * nx + (car.vz - Math.cos(c.h) * c.v) * nz;
-      if (rel > 0) { car.vx -= nx * rel * 1.2; car.vz -= nz * rel * 1.2; }
-      if (c.hit <= 0) { c.hit = 0.6; shake = 0.7; thud(14); }
-    }
+    c.tx = car.x + car.vx * 0.5 * ahead; c.tz = car.z + car.vz * 0.5 * ahead;
+    const dist = Math.hypot(c.tx - c.x, c.tz - c.z);
+    c.want = dist > 30 ? Math.min(60, pv + 14) : Math.min(60, pv + 4);
+    c.act = (c.x - car.x) ** 2 + (c.z - car.z) ** 2 < ACTIVE_R * ACTIVE_R;
+    if (!c.act) { copStep(c, dt); c.px = c.x; c.pz = c.z; c.ph = c.h; } // far behind: kinematic catch-up
+    if (c.touch && c.hit <= 0 && (c.x - car.x) ** 2 + (c.z - car.z) ** 2 < 36) { c.hit = 0.6; }
     c.hit -= dt;
-    const y = groundAt(c.x, c.z);
-    c.rig.mesh.position.set(c.x, y, c.z); c.rig.mesh.rotation.set(0, c.h, 0);
     const flash = Math.floor(simT * 6) % 2 === 0;
     c.rig.red.material = flash ? copRed : copBlue; c.rig.blue.material = flash ? copBlue : copRed;
+    const gd = Math.hypot(c.x - car.x, c.z - car.z);
     if (gd < minD) { minD = gd; nearest = c; }
   }
   if (nearest) {
@@ -1703,110 +2068,232 @@ const MAP_THEME = CHI ? { bg: '#e8e8e4', sea: '#5a9ab8', ink: '#1a2230', behind:
   : CA ? { bg: '#f3e2c4', sea: '#5a86c8', ink: '#2a1830', behind: 'rgba(42,24,48,.35)', car: '#ff6b57', grid: 'rgba(42,24,48,.12)', street: '#fff8ea' }
   : { bg: '#ece6dc', sea: '#3fa7c8', ink: '#1b1d2a', behind: 'rgba(27,29,42,.35)', car: '#ff3d9a', grid: 'rgba(27,29,42,.12)', street: '#ffffff' };
 let mapTimer = 0;
-// Which 64 m back-street edges exist (same rule as the generator's gridPt), cached per edge.
-const gridEdge = new Map(), _mq = world.Q();
-function gridStreetAt(x, z) {
-  const d = world.districtAt(z);
-  if (d === 'coast' || d === 'causeway' || world.baseH(x, z) < 1.0) return false;
-  if ((x - world.roadXAtZ(z)) * world.OCEAN_SIDE > world.coastDist(z) - 70) return false;
-  world.roadQuery(x, z, _mq);
-  return _mq.d >= 47;
+// building footprints seen so far, kept after the chunk is unloaded, for the street-level map tiles
+const footCache = new Map();
+function cacheFoot(cx, cz, f) {
+  if (!f || !f.length) return;
+  const k = hkey(cx, cz);
+  if (footCache.has(k)) return;
+  footCache.set(k, f);
+  if (footCache.size > 25000) footCache.delete(footCache.keys().next().value);
+  if (typeof tilesFootAdded === 'function') tilesFootAdded(cx, cz);
 }
-function gridEdgeOn(kind, i, j) { // kind 0: the street along x = i*CHUNK from z = j*CHUNK; kind 1: along z = j*CHUNK from x = i*CHUNK
-  const key = (kind ? 'z' : 'x') + i + ',' + j;
-  let v = gridEdge.get(key);
-  if (v === undefined) {
-    const x0 = i * CHUNK, z0 = j * CHUNK;
-    v = kind ? gridStreetAt(x0 + 4, z0) && gridStreetAt(x0 + CHUNK - 4, z0) : gridStreetAt(x0, z0 + 4) && gridStreetAt(x0, z0 + CHUNK - 4);
-    if (gridEdge.size > 60000) gridEdge.clear();
-    gridEdge.set(key, v);
+// ---- map colours: district kinds are tinted over the region's paper colour
+const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mixHex = (a, b, t) => { const p = hexRgb(a), q = hexRgb(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const DISTRICT_TINT = { core: '#8a7a96', mid: '#a89a8c', resid: '#c9b48e', industrial: '#8f9298', park: '#8fbf6a', beach: '#f2d68a', hills: '#b7a46e', rural: '#b9c497' };
+const DCOL = {};
+for (const k in DISTRICT_TINT) DCOL[k] = mixHex(MAP_THEME.bg, DISTRICT_TINT[k], k === 'park' || k === 'beach' ? 0.55 : 0.32);
+DCOL.water = MAP_THEME.sea;
+const DRGB = {}; for (const k in DCOL) DRGB[k] = hexRgb(DCOL[k]);
+const DISTRICT_LABEL = { core: 'Downtown', mid: 'Midtown', resid: 'Neighbourhood', industrial: 'Industrial', park: 'Park', beach: 'Beach', hills: 'Hills', water: 'Water', rural: 'Outskirts' };
+const MAP_PARK = mixHex(MAP_THEME.bg, '#6fae4a', 0.5), MAP_BLOCK = 'rgba(90,80,100,.16)', MAP_BLDG = 'rgba(70,62,84,.5)', MAP_WALK = 'rgba(255,255,255,.35)';
+const MAP_ART = '#f2c45a', MAP_CASE = 'rgba(40,32,50,.55)';
+
+// ---- the LOD tile cache shared by the city map and the minimap. Tiles are 256 px, north-up, +x drawn LEFT.
+const lineAt = (kind, idx, x, z) => (world.lineInfoAt ? world.lineInfoAt(kind, idx, x, z) : world.lineInfo(kind, idx)); // street profile at a point (legacy outside the box)
+const LV = [4, 2, 1, 0.5, 0.25, 0.125, 0.0625, 0.03125], TILE = 256, TILE_MAX = MOBILE ? 64 : 160;
+const tiles = new Map(), bakeQueue = new Map();
+let useClock = 0;
+const mapStat = { lastMs: 0, bakeMs: 0, baked: 0, miniMs: 0, labels: { streets: 0, districts: 0 } };
+const tKey = (z, tx, tz) => z * 1e12 + (tx + 5e5) * 1e6 + (tz + 5e5);
+const levelFor = (pxPerM) => clamp(Math.ceil(Math.log2(4 / pxPerM) - 1e-6), 0, 7);
+const mkCanvas = (w, h) => { if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const sampleCv = mkCanvas(64, 64), sampleCtx = sampleCv.getContext('2d');
+const SIGN_KIND = (k) => DRGB[k] || DRGB.rural;
+function bakeTile(z, tx, tz) {
+  const t0 = performance.now();
+  const k = LV[z], span = TILE / k, x0 = tx * span, z0 = tz * span, x1 = x0 + span, z1 = z0 + span;
+  const cv = mkCanvas(TILE, TILE), g = cv.getContext('2d');
+  const P = (x, zz) => [(x1 - x) * k, (z1 - zz) * k];
+  let nb = 0;
+  // 1. districts and water, sampled on a coarse grid and smoothed up
+  const st = z >= 5 ? 4 : 8, n = TILE / st;
+  const img = sampleCtx.createImageData(n, n), d = img.data;
+  for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) {
+    const c = SIGN_KIND(world.districtAt2(x1 - (u + 0.5) * st / k, z1 - (v + 0.5) * st / k)), i = (v * n + u) * 4;
+    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
   }
-  return v;
+  sampleCtx.putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = true; g.drawImage(sampleCv, 0, 0, n, n, 0, 0, TILE, TILE);
+  g.lineCap = 'butt';
+  const SX = world.GRID.SX / CHUNK, SZ = world.GRID.SZ / CHUNK;
+  if (z >= 5) { // region band: arterials sampled every 256 m, bridges from the list
+    g.strokeStyle = z >= 6 ? 'rgba(150,100,30,.38)' : 'rgba(150,100,30,.6)'; g.lineWidth = z >= 6 ? 1 : 1.5; g.beginPath();
+    const i0 = Math.floor(x0 / CHUNK / SX) * SX, i1 = Math.ceil(x1 / CHUNK), j0 = Math.floor(z0 / CHUNK / SZ) * SZ, j1 = Math.ceil(z1 / CHUNK);
+    for (let i = i0; i <= i1; i += SX) {
+      if (!world.lineInfo(0, i).art) continue;
+      for (let j = Math.floor(z0 / CHUNK); j < j1; j += 4) if ((world.edgeOn(0, i, j) || world.edgeOn(0, i, j + 2)) && lineAt(0, i, i * CHUNK, (j + 2) * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [, c2] = P(i * CHUNK, (j + 4) * CHUNK); g.moveTo(a, b); g.lineTo(a, c2); }
+    }
+    for (let j = j0; j <= j1; j += SZ) {
+      if (!world.lineInfo(1, j).art) continue;
+      for (let i = Math.floor(x0 / CHUNK); i < i1; i += 4) if ((world.edgeOn(1, i, j) || world.edgeOn(1, i + 2, j)) && lineAt(1, j, (i + 2) * CHUNK, j * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [c2] = P((i + 4) * CHUNK, j * CHUNK); g.moveTo(a, b); g.lineTo(c2, b); }
+    }
+    g.stroke();
+  } else { // neighbourhood / street level: every block, park and street
+    const c0 = Math.floor(x0 / CHUNK), c1 = Math.ceil(x1 / CHUNK) - 1, r0 = Math.floor(z0 / CHUNK), r1 = Math.ceil(z1 / CHUNK) - 1;
+    const street = z <= 1;
+    for (let cx = c0; cx <= c1; cx++) for (let cz = r0; cz <= r1; cz++) {
+      const xa = cx * CHUNK, za = cz * CHUNK, kind = world.districtAt2(xa + CHUNK / 2, za + CHUNK / 2);
+      if (kind === 'water') continue;
+      const eW = world.edgeOn(0, cx, cz), eE = world.edgeOn(0, cx + 1, cz), eS = world.edgeOn(1, cx, cz), eN = world.edgeOn(1, cx, cz + 1);
+      const pk = world.parkAt(cx, cz);
+      if (!pk && !(eW || eE || eS || eN)) continue;
+      const hw = K.GRID_HALF + 0.5, inX0 = eW ? hw : 0, inX1 = eE ? hw : 0, inZ0 = eS ? hw : 0, inZ1 = eN ? hw : 0;
+      const [ax, ay] = P(xa + inX0, za + inZ0), [bx, by] = P(xa + CHUNK - inX1, za + CHUNK - inZ1);
+      if (street && !pk) { g.fillStyle = MAP_WALK; g.fillRect(bx, by, ax - bx, ay - by); }
+      const ins = street && !pk ? K.SIDEWALK * k : 0;
+      g.fillStyle = pk ? MAP_PARK : MAP_BLOCK;
+      g.fillRect(bx + (eE ? ins : 0), by + (eN ? ins : 0), ax - bx - (eE ? ins : 0) - (eW ? ins : 0), ay - by - (eN ? ins : 0) - (eS ? ins : 0));
+    }
+    // streets: arterial casing first, then fills; bridges cased dark with a light deck
+    const segs = [];
+    for (let i = c0; i <= c1 + 1; i++) for (let j = r0; j <= r1; j++) { const e = world.edgeOn(0, i, j); if (e) segs.push([0, i, j, e]); }
+    for (let i = c0; i <= c1; i++) for (let j = r0; j <= r1 + 1; j++) { const e = world.edgeOn(1, i, j); if (e) segs.push([1, i, j, e]); }
+    const draw = (filter, style, widthOf) => {
+      g.strokeStyle = style; g.beginPath(); let w = 0;
+      for (const [kd, i, j, e] of segs) {
+        const info = kd ? lineAt(1, j, (i + 0.5) * CHUNK, j * CHUNK) : lineAt(0, i, i * CHUNK, (j + 0.5) * CHUNK);
+        if (!filter(info, e)) continue;
+        w = Math.max(w, widthOf(info, e));
+        const [a, b] = P(i * CHUNK, j * CHUNK), [c2, d2] = kd ? P((i + 1) * CHUNK, j * CHUNK) : P(i * CHUNK, (j + 1) * CHUNK);
+        g.moveTo(a, b); g.lineTo(c2, d2);
+      }
+      g.lineWidth = w; if (w) g.stroke();
+    };
+    const W = (info) => Math.max(1, 2 * (info.half || K.GRID_HALF) * k);
+    draw((info, e) => info.art || e === 2, MAP_CASE, (info) => W(info) + 2);
+    draw((info, e) => e !== 2 && !info.art, MAP_THEME.street, W);
+    draw((info, e) => e !== 2 && info.art, MAP_ART, W);
+    draw((info, e) => e === 2, '#f6f3ee', (info) => Math.max(1, W(info) - 1));
+    if (street) { // buildings we have seen (real footprints)
+      g.fillStyle = MAP_BLDG;
+      for (let cx = c0 - 1; cx <= c1 + 1; cx++) for (let cz = r0 - 1; cz <= r1 + 1; cz++) {
+        const f = footCache.get(hkey(cx, cz)); if (!f) continue;
+        for (let i = 0; i + 4 < f.length; i += 5) {
+          const x = f[i], zz = f[i + 1], cs = Math.cos(f[i + 2]), sn = Math.sin(f[i + 2]), hx = f[i + 3] - 0.2, hz = f[i + 4] - 0.2;
+          g.beginPath();
+          [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].forEach(([a, b], q) => { const [px, py] = P(x + a * cs + b * sn, zz - a * sn + b * cs); q ? g.lineTo(px, py) : g.moveTo(px, py); });
+          g.closePath(); g.fill(); nb++;
+        }
+      }
+    }
+  }
+  if (z >= 4) { // bridges in the region view: from the list
+    for (const b of world.bridges()) {
+      const [a, c] = P(b.x0, b.z0), [e, f] = P(b.x1, b.z1);
+      if (Math.max(a, e) < -4 || Math.min(a, e) > TILE + 4 || Math.max(c, f) < -4 || Math.min(c, f) > TILE + 4) continue;
+      g.strokeStyle = MAP_CASE; g.lineWidth = 3; g.beginPath(); g.moveTo(a, c); g.lineTo(e, f); g.stroke();
+      g.strokeStyle = '#f6f3ee'; g.lineWidth = 1.4; g.stroke();
+    }
+  }
+  const ms = performance.now() - t0;
+  mapStat.bakeMs = lerp(mapStat.bakeMs, ms, 0.2); mapStat.baked++;
+  return { cv, used: ++useClock, z, nb };
 }
-const isParkChunk = (cx, cz) => { // mirrors the generator's park rule, for the map
-  const zc = (cz + 0.5) * CHUNK, xc = (cx + 0.5) * CHUNK, d = world.districtAt(zc);
-  if (d === 'coast' || d === 'causeway') return false;
-  if (d === 'park' && ((xc - world.roadXAtZ(zc)) * world.OCEAN_SIDE > 0) === CHI) return true;
-  return world.noise(cx * 0.37 + 9.1, cz * 0.41 - 3.3) > 0.42 || ((d === 'deco' || d === 'beach') && world.noise(cx * 0.5, cz * 0.5) > 0.3);
-};
-const MAP_PARK = CA ? '#cfd6a8' : '#c4dcb0', MAP_BLOCK = 'rgba(90,80,100,.1)', MAP_BLDG = 'rgba(90,80,100,.3)';
-// Draw the city around (cx, cz) into a 2D context. heading = null draws north-up; otherwise heading-up.
-// scale = pixels per metre, (ox, oy) = where (cx, cz) lands on screen, radius = world metres to cover.
-function drawCity(g, cx, cz, heading, scale, ox, oy, radius, big) {
-  const up = heading === null ? 0 : heading;
-  const fx = Math.sin(up), fz = Math.cos(up), rx = -Math.cos(up), rz = Math.sin(up);
-  const P = (x, z) => { const dx = x - cx, dz = z - cz; return [ox + (dx * rx + dz * rz) * scale, oy - (dx * fx + dz * fz) * scale]; };
-  // parks and back streets on the 64 m grid
-  const c0x = Math.floor((cx - radius) / CHUNK), c1x = Math.floor((cx + radius) / CHUNK), c0z = Math.floor((cz - radius) / CHUNK), c1z = Math.floor((cz + radius) / CHUNK);
-  const cityNear = (z) => { const d = world.districtAt(z); return d !== 'coast' && d !== 'causeway'; };
-  for (let i = c0x; i <= c1x; i++) for (let j = c0z; j <= c1z; j++) { // city blocks (built up) and parks
-    if (!cityNear((j + 0.5) * CHUNK) || !gridStreetAt((i + 0.5) * CHUNK, (j + 0.5) * CHUNK)) continue;
-    g.fillStyle = isParkChunk(i, j) ? MAP_PARK : MAP_BLOCK;
-    const q = [P(i * CHUNK + 6, j * CHUNK + 6), P(i * CHUNK + CHUNK - 6, j * CHUNK + 6), P(i * CHUNK + CHUNK - 6, j * CHUNK + CHUNK - 6), P(i * CHUNK + 6, j * CHUNK + CHUNK - 6)];
-    g.beginPath(); g.moveTo(...q[0]); for (let k = 1; k < 4; k++) g.lineTo(...q[k]); g.closePath(); g.fill();
+function wantTile(z, tx, tz, pri) {
+  const key = tKey(z, tx, tz);
+  if (tiles.has(key)) return;
+  const q = bakeQueue.get(key);
+  if (!q || q.pri > pri) bakeQueue.set(key, { z, tx, tz, pri, key });
+}
+function evictTiles() {
+  if (tiles.size <= TILE_MAX) return;
+  const arr = [...tiles.entries()].filter(([, t]) => t.z < 6).sort((a, b) => a[1].used - b[1].used); // the region overview is never evicted
+  for (let i = 0; i < arr.length && tiles.size > TILE_MAX; i++) tiles.delete(arr[i][0]);
+}
+function pumpBakes(budgetMs) {
+  if (!bakeQueue.size) return 0;
+  const t0 = performance.now();
+  const order = [...bakeQueue.values()].sort((a, b) => a.pri - b.pri);
+  let n = 0;
+  for (const q of order) {
+    if (n && performance.now() - t0 > budgetMs) break;
+    bakeQueue.delete(q.key);
+    tiles.set(q.key, bakeTile(q.z, q.tx, q.tz)); n++;
   }
-  g.strokeStyle = MAP_THEME.street; g.lineWidth = Math.max(1.4, K.GRID_HALF * 2 * scale); g.lineCap = 'butt';
-  g.beginPath();
-  for (let i = c0x; i <= c1x + 1; i++) for (let j = c0z; j <= c1z + 1; j++) {
-    if (!cityNear(j * CHUNK + CHUNK / 2)) continue;
-    if (gridEdgeOn(0, i, j)) { const [a, b] = P(i * CHUNK, j * CHUNK), [c, d] = P(i * CHUNK, j * CHUNK + CHUNK); g.moveTo(a, b); g.lineTo(c, d); }
-    if (gridEdgeOn(1, i, j)) { const [a, b] = P(i * CHUNK, j * CHUNK), [c, d] = P(i * CHUNK + CHUNK, j * CHUNK); g.moveTo(a, b); g.lineTo(c, d); }
-  }
-  g.stroke();
-  // buildings that are loaded (their real footprints)
-  g.fillStyle = MAP_BLDG;
-  const foot = (f) => {
-    if (!f) return;
-    for (let i = 0; i < f.length; i += 5) {
-      const x = f[i], z = f[i + 1]; if (Math.abs(x - cx) > radius + 40 || Math.abs(z - cz) > radius + 40) continue;
-      const cs = Math.cos(f[i + 2]), sn = Math.sin(f[i + 2]), hx = f[i + 3] - 0.2, hz = f[i + 4] - 0.2;
-      const q = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => P(x + a * cs + b * sn, z - a * sn + b * cs));
-      g.beginPath(); g.moveTo(...q[0]); for (let k = 1; k < 4; k++) g.lineTo(...q[k]); g.closePath(); g.fill();
-    }
-  };
-  for (const c of chunks.values()) foot(c.foot);
-  for (const sg of segments.values()) foot(sg.foot);
-  // the sea, along the coast beside the road
-  const near = world.roadQuery(cx, cz, world.Q());
-  const ci = clamp(Math.floor((near.d === Infinity ? 0 : near.s) / STEP), 0, road.nFinal - 1);
-  const span = Math.ceil((radius * 1.6) / STEP), i0 = Math.max(0, ci - span), i1 = Math.min(road.nFinal - 1, ci + span), st = big ? 4 : 6;
-  g.fillStyle = MAP_THEME.sea; g.beginPath();
-  for (let i = i0; i <= i1; i += st) { const [x, y] = P(road.xs[i] + world.coastDist(road.zs[i]) * world.OCEAN_SIDE, road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
-  { const [a, b] = P(road.xs[i1] + 6000 * world.OCEAN_SIDE, road.zs[i1]), [c, d] = P(road.xs[i0] + 6000 * world.OCEAN_SIDE, road.zs[i0]); g.lineTo(a, b); g.lineTo(c, d); }
-  g.closePath(); g.fill();
-  if (SF) { // bays under the causeways
-    const stepW = big ? 60 : 50, n = Math.ceil(radius / stepW);
-    for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) {
-      const wx = Math.round(cx / stepW) * stepW + a * stepW, wz = Math.round(cz / stepW) * stepW + b * stepW;
-      if (world.causewayK(wz) > 0.4 && world.baseH(wx, wz) < 0) { const [x, y] = P(wx, wz); g.beginPath(); g.arc(x, y, stepW * scale * 0.8, 0, Math.PI * 2); g.fill(); }
+  evictTiles();
+  return n;
+}
+function tilesFootAdded(cx, cz) { // new footprints: drop the street-level tiles that cover that chunk
+  for (const z of [0, 1]) { const span = TILE / LV[z]; tiles.delete(tKey(z, Math.floor(cx * CHUNK / span), Math.floor(cz * CHUNK / span))); }
+}
+// Draw tiles of level z for the view centred on (cx, cz) at `s` px/m. The caller's transform puts the
+// view centre at (0, 0). Missing tiles come from the nearest coarser cached ancestor (never a blank frame).
+function blitTiles(g, cx, cz, s, halfW, halfH, z, priBase = 0) {
+  const span = TILE / LV[z];
+  const tx0 = Math.floor((cx - halfW / s) / span), tx1 = Math.floor((cx + halfW / s) / span);
+  const tz0 = Math.floor((cz - halfH / s) / span), tz1 = Math.floor((cz + halfH / s) / span);
+  let missing = 0;
+  for (let tx = tx0; tx <= tx1; tx++) for (let tz = tz0; tz <= tz1; tz++) {
+    const sx = -((tx + 1) * span - cx) * s, sy = -((tz + 1) * span - cz) * s, sz = span * s;
+    const t = tiles.get(tKey(z, tx, tz));
+    if (t) { t.used = ++useClock; g.drawImage(t.cv, sx, sy, sz + 0.6, sz + 0.6); continue; }
+    missing++;
+    const dc = Math.hypot((tx + 0.5) * span - cx, (tz + 0.5) * span - cz) * s;
+    wantTile(z, tx, tz, priBase + dc);
+    for (let za = z + 1; za <= 7; za++) { // coarser ancestor: crop and scale up
+      const spA = TILE / LV[za], ax = Math.floor(tx * span / spA), az = Math.floor(tz * span / spA), A = tiles.get(tKey(za, ax, az));
+      if (!A) continue;
+      A.used = ++useClock;
+      const u = ((ax + 1) * spA - (tx + 1) * span) * LV[za], v = ((az + 1) * spA - (tz + 1) * span) * LV[za], w = span * LV[za];
+      g.drawImage(A.cv, u, v, w, w, sx, sy, sz + 0.6, sz + 0.6);
+      break;
     }
   }
-  // the boulevard: driven part lighter, the road ahead strong
+  return missing;
+}
+// the boulevard as a decimated polyline (every 8 m), grown as the road is extended
+const roadLine = { xs: [], zs: [], n: 0 };
+function syncRoadLine() {
+  for (let i = roadLine.n * 4; i < road.nFinal; i += 4) { roadLine.xs.push(road.xs[i]); roadLine.zs.push(road.zs[i]); roadLine.n++; }
+}
+function drawBoulevard(g, P, s, cx, cz, R2) {
+  syncRoadLine();
+  const pxMin = 2.5, w = Math.max(2.4, K.ROAD_EDGE * 2 * s);
+  const pts = [];
+  let lx = 1e9, ly = 1e9, prevIn = false;
+  for (let i = 0; i < roadLine.n; i++) {
+    const x = roadLine.xs[i], z = roadLine.zs[i], inV = (x - cx) * (x - cx) + (z - cz) * (z - cz) < R2;
+    if (!inV && !prevIn) { if (pts.length && pts[pts.length - 1] !== null) pts.push(null); prevIn = false; lx = 1e9; continue; }
+    prevIn = inV;
+    const [px, py] = P(x, z);
+    if (Math.abs(px - lx) + Math.abs(py - ly) < pxMin && inV) continue;
+    pts.push([px, py]); lx = px; ly = py;
+  }
+  const path = () => { g.beginPath(); let pen = false; for (const p of pts) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; } };
   g.lineCap = 'round'; g.lineJoin = 'round';
-  const w = Math.max(big ? 3 : 4, K.ROAD_EDGE * 2 * scale), pc = clamp(Math.floor(car.s / STEP), 0, road.nFinal - 1);
-  g.strokeStyle = MAP_THEME.behind; g.lineWidth = w; g.beginPath();
-  for (let i = i0; i <= Math.min(pc, i1); i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
-  g.stroke();
-  g.strokeStyle = MAP_THEME.ink; g.beginPath();
-  for (let i = Math.max(pc, i0); i <= i1; i += 3) { const [x, y] = P(road.xs[i], road.zs[i]); i === Math.max(pc, i0) ? g.moveTo(x, y) : g.lineTo(x, y); }
-  g.stroke();
-  // traffic, police
-  g.fillStyle = MAP_THEME.ink;
-  for (const t of traffic) { const [x, y] = P(t.x, t.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
-  for (const t of gridCars) { if (!t.mesh) continue; const [x, y] = P(t.mesh.position.x, t.mesh.position.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
-  for (const c of chase.cops) { const [x, y] = P(c.x, c.z); g.fillStyle = (simT * 4) % 2 < 1 ? '#e0303a' : '#2f6fe0'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
-  // landmarks
+  path(); g.strokeStyle = MAP_THEME.ink; g.lineWidth = w + 2; g.stroke();
+  g.strokeStyle = MAP_ART; g.lineWidth = w; g.stroke();
+}
+function drawLandmarks(g, P, s, cx, cz, R2, named, occ) {
   for (const L of world.landmarks()) {
-    if (Math.abs(L.x - cx) > radius * 1.5 || Math.abs(L.z - cz) > radius * 1.5) continue;
-    const [x, y] = P(L.x, L.z);
-    g.fillStyle = MAP_THEME.ink; g.beginPath(); g.arc(x, y, big ? 6 : 4, 0, 7); g.fill();
-    g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(x, y, big ? 2.5 : 1.6, 0, 7); g.fill();
-    if (big && LANDMARK_NAME[L.id]) {
-      g.font = '600 12px Archivo, system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.lineWidth = 3; g.strokeStyle = MAP_THEME.bg; g.strokeText(LANDMARK_NAME[L.id], x + 10, y); g.fillStyle = MAP_THEME.ink; g.fillText(LANDMARK_NAME[L.id], x + 10, y);
+    if ((L.x - cx) ** 2 + (L.z - cz) ** 2 > R2) continue;
+    const [x, y] = P(L.x, L.z), big = named;
+    g.fillStyle = MAP_THEME.ink; g.beginPath(); g.roundRect ? g.roundRect(x - (big ? 7 : 4), y - (big ? 7 : 4), big ? 14 : 8, big ? 14 : 8, 3) : g.rect(x - 6, y - 6, 12, 12); g.fill();
+    g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(x, y, big ? 2.6 : 1.6, 0, 7); g.fill();
+    if (named && LANDMARK_NAME[L.id]) {
+      const name = LANDMARK_NAME[L.id];
+      g.font = '600 12px Archivo, system-ui, sans-serif';
+      if (occ && !occ.take(x + 10, y - 8, g.measureText(name).width + 4, 16)) continue;
+      haloText(g, name, x + 11, y, 'left');
     }
   }
-  return P;
+}
+function haloText(g, t, x, y, align = 'center', color = MAP_THEME.ink) {
+  g.textAlign = align; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.lineWidth = 3.5; g.strokeStyle = MAP_THEME.bg; g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y);
+}
+// label occupancy: 24 px cells; a label is drawn only where none of its cells is taken
+function makeOcc(W, H) {
+  const C = 24, nx = Math.ceil(W / C) + 1, ny = Math.ceil(H / C) + 1, used = new Uint8Array(nx * ny);
+  return { take(x, y, w, h) {
+    const a = Math.floor(x / C), b = Math.floor(y / C), c = Math.floor((x + w) / C), d = Math.floor((y + h) / C);
+    if (a < 0 || b < 0 || c >= nx || d >= ny) return false;
+    for (let i = a; i <= c; i++) for (let j = b; j <= d; j++) if (used[j * nx + i]) return false;
+    for (let i = a; i <= c; i++) for (let j = b; j <= d; j++) used[j * nx + i] = 1;
+    return true;
+  } };
 }
 function drawPin(g, x, y, sz) {
   g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
@@ -1819,19 +2306,49 @@ function drawCarArrow(g, x, y, ang, sz = 1) {
   g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 6); g.lineTo(0, 3); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke();
   g.restore();
 }
+function drawNpcDots(g, P, cx, cz, R2) {
+  g.fillStyle = MAP_THEME.ink;
+  for (const t of traffic) { if ((t.x - cx) ** 2 + (t.z - cz) ** 2 > R2) continue; const [x, y] = P(t.x, t.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
+  for (const t of gridCars) { if ((t.x - cx) ** 2 + (t.z - cz) ** 2 > R2) continue; const [x, y] = P(t.x, t.z); g.fillRect(x - 1.5, y - 1.5, 3, 3); }
+  for (const c of chase.cops) { const [x, y] = P(c.x, c.z); g.fillStyle = (simT * 4) % 2 < 1 ? '#e0303a' : '#2f6fe0'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
+}
+// the street the car (or a point) is on: boulevard, grid line or nothing
+function streetAt(x, z) {
+  const q = roadQuery(x, z, _mq);
+  if (q.d < ROAD_EDGE + 1) return world.streetName('road');
+  const i = Math.round(x / CHUNK), j = Math.round(z / CHUNK);
+  const dx = Math.abs(x - i * CHUNK), dz = Math.abs(z - j * CHUNK);
+  const tryX = () => { const info = lineAt(0, i, x, z); return dx < (info.half || K.GRID_HALF) + 2 && world.edgeOn(0, i, Math.floor(z / CHUNK)) ? world.streetName(0, i, x, z) : null; };
+  const tryZ = () => { const info = lineAt(1, j, x, z); return dz < (info.half || K.GRID_HALF) + 2 && world.edgeOn(1, Math.floor(x / CHUNK), j) ? world.streetName(1, j, x, z) : null; };
+  return dx < dz ? tryX() || tryZ() : tryZ() || tryX();
+}
+const _mq = world.Q();
+const districtLabelAt = (x, z) => world.districtName(x, z) || DISTRICT_LABEL[world.districtAt2(x, z)] || REGION_NAME[REGION_ID];
+
+// ---- the minimap: heading-up, blitted from the tile cache; O (or a tap) cycles its range
+const MAP_RANGES = [420, 1200, 3000];
+function setMapRange(r) { settings.mapRange = r; saveSettings(); toast('minimap · ' + (r >= 1000 ? (r / 1000).toFixed(1) + ' km' : r + ' m')); mapTimer = 0; }
+const cycleMapRange = () => setMapRange(MAP_RANGES[(MAP_RANGES.indexOf(settings.mapRange) + 1) % MAP_RANGES.length]);
 function drawMap() {
-  const dpr = Math.min(devicePixelRatio || 1, 2), S = mapCv.clientWidth || 168;
+  const dpr = Math.min(devicePixelRatio || 1, 2), S = mapCv.clientWidth || 150;
   if (mapCv.width !== Math.round(S * dpr)) mapCv.width = mapCv.height = Math.round(S * dpr);
-  const g = mapCtx, Rm = S / 2, scale = (Rm - 8) / 420;
+  const g = mapCtx, Rm = S / 2, range = settings.mapRange || 420, scale = (Rm - 8) / range;
+  const t0 = performance.now();
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
   g.save(); g.beginPath(); g.arc(Rm, Rm, Rm - 2, 0, Math.PI * 2); g.clip();
   g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, S, S);
-  const P = drawCity(g, R.x, R.z, R.h, scale, Rm, Rm, 470, false);
+  g.translate(Rm, Rm); g.rotate(R.h);
+  const z = clamp(levelFor(scale * dpr) - (range <= 420 ? 1 : 0), 0, 7);
+  blitTiles(g, R.x, R.z, scale, Rm * 1.42, Rm * 1.42, z, 1e5);
+  const P = (x, zz) => [-(x - R.x) * scale, -(zz - R.z) * scale], R2 = (range * 1.5) ** 2;
+  drawBoulevard(g, P, scale, R.x, R.z, R2);
+  drawNpcDots(g, P, R.x, R.z, R2);
+  drawLandmarks(g, P, scale, R.x, R.z, R2, false, null);
   if (waypoint) { // the destination, pinned to the rim when it is off the map
     let [x, y] = P(waypoint.x, waypoint.z);
-    const dx = x - Rm, dy = y - Rm, d = Math.hypot(dx, dy), lim = Rm - 14;
-    if (d > lim) { x = Rm + dx / d * lim; y = Rm + dy / d * lim; }
-    drawPin(g, x, y + 8, 5);
+    const d = Math.hypot(x, y), lim = Rm - 14;
+    if (d > lim) { x = x / d * lim; y = y / d * lim; }
+    g.save(); g.translate(x, y); g.rotate(-R.h); drawPin(g, 0, 8, 5); g.restore();
   }
   g.restore();
   drawCarArrow(g, Rm, Rm, 0);
@@ -1840,47 +2357,265 @@ function drawMap() {
   g.fillStyle = MAP_THEME.ink; g.beginPath(); g.arc(lx, ly, 9, 0, 7); g.fill();
   g.fillStyle = MAP_THEME.bg; g.font = '600 10px "JetBrains Mono", ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText('N', lx, ly + 0.5);
+  if (range > 420) { g.font = '600 9px Archivo, system-ui, sans-serif'; g.fillStyle = MAP_THEME.ink; g.fillText(range >= 1000 ? (range / 1000).toFixed(1) + ' km' : range + ' m', Rm, S - 12); }
+  mapStat.miniMs = lerp(mapStat.miniMs, performance.now() - t0, 0.3);
+}
+let streetTimer = 0;
+function updateMapStreet(dt) {
+  streetTimer -= dt;
+  if (streetTimer > 0) return;
+  streetTimer = 0.25;
+  const st = car.d < ROAD_EDGE ? world.streetName('road') : streetAt(car.x, car.z);
+  const dn = districtLabelAt(car.x, car.z);
+  const txt = st ? `on ${st} · ${dn}` : dn;
+  const el = $('mapStreet'); if (el && el.textContent !== txt) el.textContent = txt;
+}
+// idle tile work while driving: the minimap's tiles and the region overview, a little per frame
+let idleTick = 0;
+function mapIdle() {
+  if (bigMap.open) return;
+  syncRoadLine();
+  const mb = world.mapBounds();
+  if (road.zs[road.nFinal - 1] < mb.z1 + 200 && (idleTick & 3) === 0) world.ensureRoadZ(Math.min(mb.z1 + 200, road.zs[road.nFinal - 1] + 250)); // the boulevard grows across the map in slices
+  if ((idleTick++ & 1) === 0 && bakeQueue.size) pumpBakes(2);
+  else if ((idleTick & 31) === 0) { // queue the region overview (z 7 and 6) so the first zoom-out is never empty
+    for (const z of [7, 6]) { const span = TILE / LV[z]; for (let tx = Math.floor(mb.x0 / span); tx <= Math.floor(mb.x1 / span); tx++) for (let tz = Math.floor(mb.z0 / span); tz <= Math.floor(mb.z1 / span); tz++) wantTile(z, tx, tz, 2e5 + z); }
+  }
 }
 
-// ---- the full-screen city map (B): pan, zoom, pick a destination
-const bigMap = { open: false, cx: 0, cz: 0, scale: 0.35, drag: null, moved: 0 };
+// ---- the full-screen city map (B): smooth zoom to the cursor, keyboard pan, legend, pick a destination
+const bigMap = { open: false, cx: 0, cz: 0, scale: 0.35, target: 0.35, ax: null, ay: null, drag: null, moved: 0, keys: new Set(), legend: false, hover: null, pinch: null, ptrs: new Map(), dirty: true };
 const bigCv = document.getElementById('bigmapCv'), bigCtx = bigCv.getContext('2d');
 let waypoint = null;
 const fmtDist = (m) => (m < 300 ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : (m / 1609.34).toFixed(m < 16000 ? 1 : 0) + ' mi');
+const S_MIN = 0.025, S_MAX = 4; // 0.025 px/m: a 540 px tall window still shows 21.6 km
+const bmSize = () => [bigCv.clientWidth || innerWidth, bigCv.clientHeight || innerHeight];
+function clampView() {
+  const mb = world.mapBounds();
+  bigMap.cx = clamp(bigMap.cx, mb.x0, mb.x1); bigMap.cz = clamp(bigMap.cz, mb.z0, mb.z1);
+}
+function screenToWorld(sx, sy, s = bigMap.scale) { const [W, H] = bmSize(); return { x: bigMap.cx - (sx - W / 2) / s, z: bigMap.cz - (sy - H / 2) / s }; }
+function mapZoom(s, ax, ay, instant = false) {
+  const [W, H] = bmSize();
+  bigMap.target = clamp(s, S_MIN, S_MAX); bigMap.ax = ax ?? W / 2; bigMap.ay = ay ?? H / 2;
+  if (instant) { const w = screenToWorld(bigMap.ax, bigMap.ay); bigMap.scale = bigMap.target; bigMap.cx = w.x + (bigMap.ax - W / 2) / bigMap.scale; bigMap.cz = w.z + (bigMap.ay - H / 2) / bigMap.scale; clampView(); }
+  bigMap.dirty = true;
+}
+function mapFit(b = world.bounds()) {
+  const [W, H] = bmSize();
+  bigMap.cx = (b.x0 + b.x1) / 2; bigMap.cz = (b.z0 + b.z1) / 2;
+  bigMap.scale = bigMap.target = clamp(Math.min((W - 60) / (b.x1 - b.x0), (H - 140) / (b.z1 - b.z0)), S_MIN, S_MAX);
+  bigMap.dirty = true;
+}
+function mapView() { const [W, H] = bmSize(), s = bigMap.scale; return { x0: bigMap.cx - W / 2 / s, x1: bigMap.cx + W / 2 / s, z0: bigMap.cz - H / 2 / s, z1: bigMap.cz + H / 2 / s }; }
+function updateBigMap(dt) {
+  if (!bigMap.open) return;
+  const [W, H] = bmSize();
+  // smooth zoom toward the anchor point
+  if (Math.abs(bigMap.scale - bigMap.target) > bigMap.target * 1e-4) {
+    const w = screenToWorld(bigMap.ax, bigMap.ay);
+    bigMap.scale = Math.abs(bigMap.scale - bigMap.target) < bigMap.target * 2e-3 ? bigMap.target : lerp(bigMap.scale, bigMap.target, 1 - Math.exp(-Math.min(dt, 0.1) * 14));
+    bigMap.cx = w.x + (bigMap.ax - W / 2) / bigMap.scale; bigMap.cz = w.z + (bigMap.ay - H / 2) / bigMap.scale;
+    bigMap.dirty = true;
+  }
+  if (bigMap.keys.size) { // held keys pan; Shift ×3
+    const k = bigMap.keys, sp = 0.6 * Math.max(W, H) / bigMap.scale * Math.min(dt, 0.1) * (k.has('Shift') ? 3 : 1);
+    if (k.has('ArrowLeft') || k.has('KeyA')) bigMap.cx += sp;
+    if (k.has('ArrowRight') || k.has('KeyD')) bigMap.cx -= sp;
+    if (k.has('ArrowUp') || k.has('KeyW')) bigMap.cz += sp;
+    if (k.has('ArrowDown') || k.has('KeyS')) bigMap.cz -= sp;
+    if (k.has('Equal') || k.has('NumpadAdd')) mapZoom(bigMap.target * Math.exp(dt * 2.2));
+    if (k.has('Minus') || k.has('NumpadSubtract')) mapZoom(bigMap.target * Math.exp(-dt * 2.2));
+    bigMap.dirty = true;
+  }
+  clampView();
+  const baked = pumpBakes(bigMap.dirty ? 6 : 10);
+  if (bigMap.dirty || baked || (simT * 10 | 0) !== bigMap.pulse) drawBigMap();
+}
 function drawBigMap() {
   if (!bigMap.open) return;
-  const dpr = Math.min(devicePixelRatio || 1, 2), Wc = bigCv.clientWidth, Hc = bigCv.clientHeight;
+  const t0 = performance.now();
+  bigMap.dirty = false; bigMap.pulse = (performance.now() / 100) | 0;
+  const dpr = Math.min(devicePixelRatio || 1, 2), [Wc, Hc] = bmSize();
   if (bigCv.width !== Math.round(Wc * dpr) || bigCv.height !== Math.round(Hc * dpr)) { bigCv.width = Math.round(Wc * dpr); bigCv.height = Math.round(Hc * dpr); }
-  const g = bigCtx; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const g = bigCtx, s = bigMap.scale, cx = bigMap.cx, cz = bigMap.cz;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, Wc, Hc);
-  const radius = Math.hypot(Wc, Hc) / 2 / bigMap.scale;
-  world.ensureRoadZ(bigMap.cz + radius + 200);
-  const P = drawCity(g, bigMap.cx, bigMap.cz, null, bigMap.scale, Wc / 2, Hc / 2, radius, true);
+  const z = levelFor(s * dpr);
+  g.save(); g.translate(Wc / 2, Hc / 2);
+  g.imageSmoothingEnabled = true;
+  blitTiles(g, cx, cz, s, Wc / 2, Hc / 2, z);
+  g.restore();
+  const P = (x, zz) => [Wc / 2 - (x - cx) * s, Hc / 2 - (zz - cz) * s], R2 = ((Math.hypot(Wc, Hc) / 2 + 40) / s) ** 2;
+  drawBoulevard(g, P, s, cx, cz, R2);
+  if (s >= 0.25) drawNpcDots(g, P, cx, cz, R2);
+  const occ = makeOcc(Wc, Hc);
+  // the player: arrow with a pulsing ring; an edge chevron with the distance when off screen
   const [px, py] = P(R.x, R.z);
-  drawCarArrow(g, px, py, -R.h + Math.PI * 0, 1.3);
+  const onScr = px > 10 && px < Wc - 10 && py > 10 && py < Hc - 10;
+  if (onScr) {
+    const rr = 12 + 4 * Math.sin(performance.now() / 250);
+    g.strokeStyle = MAP_THEME.car; g.lineWidth = 2; g.globalAlpha = 0.7; g.beginPath(); g.arc(px, py, rr, 0, 7); g.stroke(); g.globalAlpha = 1;
+    drawCarArrow(g, px, py, -R.h, 1.3); occ.take(px - 14, py - 14, 28, 28);
+  }
+  // route line and destination
   if (waypoint) {
     const [wx, wy] = P(waypoint.x, waypoint.z);
     g.setLineDash([6, 6]); g.strokeStyle = MAP_THEME.car; g.lineWidth = 2.5; g.beginPath(); g.moveTo(px, py); g.lineTo(wx, wy); g.stroke(); g.setLineDash([]);
-    drawPin(g, wx, wy, 9);
+    drawPin(g, wx, wy, 9); occ.take(wx - 10, wy - 24, 20, 24);
   }
-  // scale bar
-  const metres = [50, 100, 200, 500, 1000, 2000, 5000].find((m) => m * bigMap.scale > 70) || 5000;
-  g.fillStyle = MAP_THEME.ink; g.fillRect(24, Hc - 30, metres * bigMap.scale, 3);
-  g.font = '600 12px Archivo, system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';
-  g.fillText(metres >= 1000 ? metres / 1000 + ' km' : metres + ' m', 24, Hc - 36);
-  $('bmInfo').textContent = waypoint ? 'Destination ' + fmtDist(Math.hypot(waypoint.x - R.x, waypoint.z - R.z)) + ' away' : 'Click anywhere to set a destination';
+  // labels: landmarks, districts (zoomed out), bridges and parks, streets (zoomed in)
+  drawLandmarks(g, P, s, cx, cz, R2, s >= 0.06, occ);
+  let nStreets = 0, nDistricts = 0;
+  if (s <= 1.5) {
+    for (const L of world.districtLabels()) {
+      if ((L.x - cx) ** 2 + (L.z - cz) ** 2 > R2) continue;
+      const span = (L.r || 600) * 2 * s;
+      if (span < 44 && L.kind !== 'water') continue;
+      if (L.kind === 'water' && span < 40) continue;
+      const [x, y] = P(L.x, L.z), fs = clamp(span / 14, 11, 18), t = L.name.toUpperCase();
+      g.font = `600 ${fs.toFixed(0)}px Archivo, system-ui, sans-serif`;
+      const w = g.measureText(t).width + t.length * 1.5;
+      if (!occ.take(x - w / 2, y - fs / 2, w, fs)) continue;
+      g.save(); g.globalAlpha = 0.78; if ('letterSpacing' in g) g.letterSpacing = '1.5px';
+      haloText(g, t, x, y, 'center', L.kind === 'water' ? '#1f4f7a' : L.kind === 'park' ? '#2f6a2a' : MAP_THEME.ink);
+      g.restore(); nDistricts++;
+    }
+  }
+  if (s >= 0.25) {
+    g.font = 'italic 600 11px Archivo, system-ui, sans-serif';
+    for (const b of world.bridges()) {
+      const mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2;
+      if ((mx - cx) ** 2 + (mz - cz) ** 2 > R2 || !b.name) continue;
+      const [x, y] = P(mx, mz), w = g.measureText(b.name).width;
+      if (occ.take(x - w / 2, y + 6, w, 14)) haloText(g, b.name, x, y + 13);
+    }
+  }
+  if (s >= 0.12) nStreets = drawStreetLabels(g, P, s, cx, cz, Wc, Hc, occ);
+  // compass, scale bar (metric + imperial), legend
+  drawCompass(g, Wc - 34, 80);
+  drawScaleBar(g, 20, Hc - (MOBILE ? 150 : 84), s);
+  if (bigMap.legend) drawLegend(g, Wc - 196, 120);
+  if (!onScr) { // where the car is, from the edge of the map
+    const ang = Math.atan2(py - Hc / 2, px - Wc / 2), ex = clamp(px, 26, Wc - 26), ey = clamp(py, 70, Hc - 110);
+    g.save(); g.translate(ex, ey); g.rotate(ang); g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(12, 0); g.lineTo(-6, -9); g.lineTo(-2, 0); g.lineTo(-6, 9); g.closePath(); g.fill(); g.stroke(); g.restore();
+    g.font = '600 11px Archivo, system-ui, sans-serif'; haloText(g, 'You · ' + fmtDist(Math.hypot(R.x - cx, R.z - cz)), clamp(ex, 60, Wc - 60), ey + (ey > Hc / 2 ? -18 : 18));
+  }
+  mapStat.labels = { streets: nStreets, districts: nDistricts };
+  const ms = performance.now() - t0;
+  mapStat.lastMs = ms; stats.bigMapMs = lerp(stats.bigMapMs || ms, ms, 0.2);
+  updateBmInfo();
+}
+function drawStreetLabels(g, P, s, cx, cz, Wc, Hc, occ) {
+  let n = 0;
+  const allLines = s >= 0.9, gap = 420 / s;
+  g.font = `600 ${s >= 2 ? 12 : 11}px Archivo, system-ui, sans-serif`;
+  const view = mapView();
+  for (const kind of [0, 1]) {
+    const step = (kind ? world.GRID.SZ : world.GRID.SX) / CHUNK;
+    const lo = kind ? view.z0 : view.x0, hi = kind ? view.z1 : view.x1;
+    const a0 = kind ? view.x0 : view.z0, a1 = kind ? view.x1 : view.z1, mid = kind ? cx : cz;
+    for (let idx = Math.ceil(lo / CHUNK / step) * step; idx * CHUNK <= hi; idx += step) {
+      const info0 = world.lineInfo(kind, idx);
+      if (!allLines && !(info0 && info0.art)) continue;
+      // label positions along the line: from the middle of the view outward, every ~420 px
+      for (const m of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const along = mid + m * gap;
+        if (along < a0 + 40 / s || along > a1 - 40 / s) continue;
+        const e = Math.floor(along / CHUNK);
+        const on = kind ? world.edgeOn(1, e, idx) : world.edgeOn(0, idx, e);
+        if (!on) continue;
+        const x = kind ? along : idx * CHUNK, z = kind ? idx * CHUNK : along, info = lineAt(kind, idx, x, z);
+        const name = world.streetName(kind, idx, x, z);
+        if (!name) continue;
+        const [sx, sy] = P(x, z), w = g.measureText(name).width + 6;
+        const ok = kind ? occ.take(sx - w / 2, sy - 8, w, 16) : occ.take(sx - 8, sy - w / 2, 16, w);
+        if (!ok) continue;
+        g.save(); g.translate(sx, sy); if (!kind) g.rotate(-Math.PI / 2);
+        haloText(g, name, 0, 0, 'center', info.art ? '#5a3a10' : MAP_THEME.ink);
+        g.restore(); n++;
+      }
+    }
+  }
+  // the boulevard's own name, along the road near the middle of the view
+  const q = roadQuery(cx, cz, _mq);
+  if (q.d !== Infinity && q.d * s < Math.min(Wc, Hc) / 2) {
+    const p = roadPoint(q.s, 0), [sx, sy] = P(p.x, p.z), name = world.streetName('road');
+    g.font = '700 12px Archivo, system-ui, sans-serif';
+    const w = g.measureText(name).width + 8;
+    let ang = Math.atan2(-Math.cos(p.h), -Math.sin(p.h)); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+    if (occ.take(sx - w / 2, sy - 10, w, 20)) { g.save(); g.translate(sx, sy); g.rotate(ang); haloText(g, name, 0, 0); g.restore(); n++; }
+  }
+  return n;
+}
+function drawCompass(g, x, y) {
+  g.save(); g.translate(x, y);
+  g.fillStyle = 'rgba(255,255,255,.75)'; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
+  g.beginPath(); g.arc(0, 0, 18, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = MAP_THEME.car; g.beginPath(); g.moveTo(0, -15); g.lineTo(5, 0); g.lineTo(-5, 0); g.closePath(); g.fill();
+  g.fillStyle = MAP_THEME.ink; g.beginPath(); g.moveTo(0, 15); g.lineTo(5, 0); g.lineTo(-5, 0); g.closePath(); g.fill();
+  g.font = '700 10px Archivo, system-ui, sans-serif'; haloText(g, 'N', 0, -26);
+  g.restore();
+}
+function drawScaleBar(g, x, y, s) {
+  const m = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].filter((v) => v * s <= 140).pop() || 10;
+  const FT = 0.3048, MI = 1609.34;
+  const imp = [[50, FT], [100, FT], [200, FT], [500, FT], [1000, FT], [2000, FT], [0.5, MI], [1, MI], [2, MI], [5, MI], [10, MI]].filter(([v, u]) => v * u * s <= 140).pop() || [50, FT];
+  const wm = m * s, wi = imp[0] * imp[1] * s;
+  g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(x - 6, y - 22, Math.max(wm, wi) + 70, 40);
+  g.fillStyle = MAP_THEME.ink; g.fillRect(x, y - 2, wm, 3); g.fillRect(x, y - 6, 1.5, 7); g.fillRect(x + wm - 1.5, y - 6, 1.5, 7);
+  g.fillRect(x, y + 3, wi, 3); g.fillRect(x, y + 3, 1.5, 7); g.fillRect(x + wi - 1.5, y + 3, 1.5, 7);
+  g.font = '600 11px Archivo, system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.fillText(m >= 1000 ? m / 1000 + ' km' : m + ' m', x + wm + 6, y - 9);
+  g.fillText(imp[1] === FT ? imp[0] + ' ft' : imp[0] + ' mi', x + wi + 6, y + 9);
+}
+const LEGEND = [['line', MAP_ART, 'Boulevard / arterial', 5], ['line', MAP_THEME.street, 'Street', 4], ['bridge', '#f6f3ee', 'Bridge', 4], ['fill', MAP_PARK, 'Park'], ['fill', DCOL.water, 'Water'],
+  ['fill', DCOL.core, 'Downtown'], ['fill', DCOL.resid, 'Neighbourhood'], ['fill', DCOL.industrial, 'Industrial'], ['fill', DCOL.beach, 'Beach'], ['lm', '', 'Landmark'], ['you', '', 'You'], ['pin', '', 'Destination'], ['cop', '', 'Police']];
+function drawLegend(g, x, y) {
+  const h = LEGEND.length * 19 + 16;
+  g.fillStyle = 'rgba(255,255,255,.88)'; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1; g.fillRect(x, y, 180, h); g.strokeRect(x, y, 180, h);
+  g.font = '600 11px Archivo, system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  LEGEND.forEach(([kind, col, label, w], i) => {
+    const yy = y + 16 + i * 19, xx = x + 12;
+    if (kind === 'line' || kind === 'bridge') { g.fillStyle = MAP_CASE; g.fillRect(xx, yy - w / 2 - 1, 26, w + 2); g.fillStyle = col; g.fillRect(xx, yy - w / 2, 26, w); }
+    else if (kind === 'fill') { g.fillStyle = col; g.fillRect(xx, yy - 6, 26, 12); g.strokeStyle = 'rgba(0,0,0,.2)'; g.strokeRect(xx, yy - 6, 26, 12); }
+    else if (kind === 'lm') { g.fillStyle = MAP_THEME.ink; g.fillRect(xx + 6, yy - 7, 14, 14); g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(xx + 13, yy, 2.6, 0, 7); g.fill(); }
+    else if (kind === 'you') drawCarArrow(g, xx + 13, yy, 0, 0.8);
+    else if (kind === 'pin') drawPin(g, xx + 13, yy + 8, 5);
+    else { g.fillStyle = '#e0303a'; g.beginPath(); g.arc(xx + 13, yy, 4, 0, 7); g.fill(); }
+    g.fillStyle = MAP_THEME.ink; g.fillText(label, xx + 36, yy);
+  });
+}
+function updateBmInfo() {
+  const el = $('bmInfo');
+  let t = waypoint ? 'Destination ' + fmtDist(Math.hypot(waypoint.x - R.x, waypoint.z - R.z)) + ' away' : 'Click anywhere to set a destination';
+  if (bigMap.hover) {
+    const p = screenToWorld(bigMap.hover[0], bigMap.hover[1]);
+    const st = streetAt(p.x, p.z);
+    t = [districtLabelAt(p.x, p.z), st, fmtDist(Math.hypot(p.x - R.x, p.z - R.z)) + ' away'].filter(Boolean).join(' · ');
+  }
+  if (el.textContent !== t) el.textContent = t;
 }
 function bigMapWorld(clientX, clientY) {
-  const r = bigCv.getBoundingClientRect(), dx = clientX - r.left - r.width / 2, dy = clientY - r.top - r.height / 2;
-  return { x: bigMap.cx - dx / bigMap.scale, z: bigMap.cz - dy / bigMap.scale }; // north-up; world +x is drawn to the left
+  const r = bigCv.getBoundingClientRect();
+  return screenToWorld(clientX - r.left, clientY - r.top);
 }
 function setBigMap(on) {
   if (on === bigMap.open) return;
   bigMap.open = on; paused = on || menuOpen; ui.paused.classList.toggle('hidden', !paused);
-  if (on) { setMenu(false); paused = true; bigMap.cx = R.x; bigMap.cz = R.z; }
+  bigMap.keys.clear();
+  if (on) {
+    setMenu(false); paused = true; bigMap.cx = R.x; bigMap.cz = R.z;
+    bigMap.scale = bigMap.target = bigMap.scale || 0.35;
+    // the region overview first, synchronously, so zooming out is never empty
+    const mb = world.mapBounds();
+    for (const z of [7]) { const span = TILE / LV[z]; for (let tx = Math.floor(mb.x0 / span); tx <= Math.floor(mb.x1 / span); tx++) for (let tz = Math.floor(mb.z0 / span); tz <= Math.floor(mb.z1 / span); tz++) if (!tiles.has(tKey(z, tx, tz))) tiles.set(tKey(z, tx, tz), bakeTile(z, tx, tz)); }
+    bigMap.dirty = true;
+  }
   $('bigmap').classList.toggle('hidden', !on);
   applyChrome();
-  if (on) requestAnimationFrame(drawBigMap);
+  if (on) { drawBigMap(); pumpBakes(120); drawBigMap(); } // the tiles in view, at once (cached ones cost nothing)
 }
 function goToLandmark(L) { // stop in the outer lane in front of it
   const p = roadPoint(L.s, L.side * K.LANE2);
@@ -1891,36 +2626,71 @@ function setWaypoint(x, z, label) {
   beacon.visible = !!waypoint;
   if (waypoint) { beacon.position.set(x, groundAt(x, z), z); toast(label ? 'Destination · ' + label : 'Destination set'); }
   $('wp').hidden = !waypoint;
-  drawBigMap();
+  bigMap.dirty = true; drawBigMap();
 }
-bigCv.addEventListener('pointerdown', (e) => { bigMap.drag = { x: e.clientX, y: e.clientY, cx: bigMap.cx, cz: bigMap.cz }; bigMap.moved = 0; try { bigCv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
-bigCv.addEventListener('pointermove', (e) => {
-  if (!bigMap.drag) return;
-  const dx = e.clientX - bigMap.drag.x, dy = e.clientY - bigMap.drag.y; bigMap.moved = Math.max(bigMap.moved, Math.hypot(dx, dy));
-  bigMap.cx = bigMap.drag.cx + dx / bigMap.scale; bigMap.cz = bigMap.drag.cz + dy / bigMap.scale; drawBigMap();
+bigCv.addEventListener('pointerdown', (e) => {
+  bigMap.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (bigMap.ptrs.size === 2) { const [a, b] = [...bigMap.ptrs.values()]; bigMap.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: bigMap.target }; bigMap.drag = null; }
+  else { bigMap.drag = { x: e.clientX, y: e.clientY, cx: bigMap.cx, cz: bigMap.cz }; bigMap.moved = 0; }
+  try { bigCv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
 });
-bigCv.addEventListener('pointerup', (e) => {
-  if (bigMap.drag && bigMap.moved < 6) { // a click, not a drag: snap to the nearest landmark if one is close, else drop a pin
+bigCv.addEventListener('pointermove', (e) => {
+  const r = bigCv.getBoundingClientRect();
+  if (bigMap.ptrs.has(e.pointerId)) bigMap.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (bigMap.pinch && bigMap.ptrs.size === 2) {
+    const [a, b] = [...bigMap.ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    mapZoom(bigMap.pinch.s * d / Math.max(10, bigMap.pinch.d), (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+    return;
+  }
+  if (!bigMap.drag) { bigMap.hover = [e.clientX - r.left, e.clientY - r.top]; updateBmInfo(); return; }
+  const dx = e.clientX - bigMap.drag.x, dy = e.clientY - bigMap.drag.y; bigMap.moved = Math.max(bigMap.moved, Math.hypot(dx, dy));
+  bigMap.cx = bigMap.drag.cx + dx / bigMap.scale; bigMap.cz = bigMap.drag.cz + dy / bigMap.scale; bigMap.target = bigMap.scale; clampView(); bigMap.dirty = true;
+});
+const endBmPtr = (e) => {
+  bigMap.ptrs.delete(e.pointerId);
+  if (bigMap.pinch) { if (bigMap.ptrs.size < 2) bigMap.pinch = null; bigMap.drag = null; return; }
+  if (e.type === 'pointerup' && bigMap.drag && bigMap.moved < 6) { // a click, not a drag: snap to the nearest landmark if one is close, else drop a pin
     const p = bigMapWorld(e.clientX, e.clientY);
     const L = world.landmarks().find((l) => Math.hypot(l.x - p.x, l.z - p.z) * bigMap.scale < 14);
     if (L) goToLandmark(L); else setWaypoint(p.x, p.z);
   }
   bigMap.drag = null;
-});
-bigCv.addEventListener('wheel', (e) => { e.preventDefault(); bigMap.scale = clamp(bigMap.scale * Math.exp(-e.deltaY * 0.0015), 0.04, 3); drawBigMap(); }, { passive: false });
+};
+bigCv.addEventListener('pointerup', endBmPtr); bigCv.addEventListener('pointercancel', endBmPtr);
+bigCv.addEventListener('pointerleave', () => { bigMap.hover = null; });
+bigCv.addEventListener('wheel', (e) => { e.preventDefault(); const r = bigCv.getBoundingClientRect(); mapZoom(bigMap.target * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 for (const b of document.querySelectorAll('#bigmap [data-bm]')) b.addEventListener('click', () => {
   const a = b.dataset.bm;
   if (a === 'close') setBigMap(false);
   else if (a === 'clear') setWaypoint(null);
-  else if (a === 'in') { bigMap.scale = Math.min(3, bigMap.scale * 1.5); drawBigMap(); }
-  else if (a === 'out') { bigMap.scale = Math.max(0.04, bigMap.scale / 1.5); drawBigMap(); }
-  else if (a === 'me') { bigMap.cx = R.x; bigMap.cz = R.z; drawBigMap(); }
+  else if (a === 'in') mapZoom(bigMap.target * 1.6);
+  else if (a === 'out') mapZoom(bigMap.target / 1.6);
+  else if (a === 'me') { bigMap.cx = R.x; bigMap.cz = R.z; bigMap.dirty = true; }
+  else if (a === 'fit') mapFit();
+  else if (a === 'legend') { bigMap.legend = !bigMap.legend; bigMap.dirty = true; b.classList.toggle('on', bigMap.legend); }
   else if (a === 'next') { // the next landmark ahead of the car
     const L = world.landmarks().filter((l) => l.s > car.s + 60).sort((p, q) => p.s - q.s)[0];
-    if (L) { goToLandmark(L); bigMap.cx = L.x; bigMap.cz = L.z; drawBigMap(); }
+    if (L) { goToLandmark(L); bigMap.cx = L.x; bigMap.cz = L.z; bigMap.dirty = true; }
   }
 });
-addEventListener('resize', () => drawBigMap());
+function bigMapKey(e, down) { // keys while the city map is open (the game is paused)
+  const c = e.code;
+  if (c === 'ShiftLeft' || c === 'ShiftRight') { down ? bigMap.keys.add('Shift') : bigMap.keys.delete('Shift'); return true; }
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'Equal', 'NumpadAdd', 'Minus', 'NumpadSubtract'].includes(c)) {
+    if (down) { bigMap.keys.add(c); if (!e.repeat && (c === 'Equal' || c === 'NumpadAdd')) mapZoom(bigMap.target * 1.25); if (!e.repeat && (c === 'Minus' || c === 'NumpadSubtract')) mapZoom(bigMap.target / 1.25); }
+    else bigMap.keys.delete(c);
+    e.preventDefault(); return true;
+  }
+  if (!down || e.repeat) return true;
+  if (c === 'KeyB' || c === 'Escape' || c === 'KeyM') setBigMap(false);
+  else if (c === 'Digit0' || c === 'Numpad0') mapFit();
+  else if (c === 'KeyC' || c === 'Space') { bigMap.cx = R.x; bigMap.cz = R.z; bigMap.dirty = true; e.preventDefault(); }
+  else if (c === 'KeyL') { bigMap.legend = !bigMap.legend; bigMap.dirty = true; }
+  return true;
+}
+addEventListener('resize', () => { bigMap.dirty = true; drawBigMap(); });
+mapCv.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); cycleMapRange(); });
+
 // the destination beacon: a tall column of light you can see over the rooftops
 const beacon = (() => {
   const grp = new THREE.Group();
@@ -1948,8 +2718,9 @@ const $ = (id) => document.getElementById(id);
 const ui = { hud: $('hud'), buttons: $('buttons'), help: $('help'), title: $('title'), spd: $('spd'), dist: $('dist'), mode: $('mode'), paused: $('paused'),
   station: $('station'), region: $('regionName'), toast: $('toast'), coords: $('coords'), clock: $('clock'), seasonName: $('seasonName'), photobar: $('photobar'), mapWrap: $('mapwrap'), menuBtn: $('menuBtn'), place: $('place'), touchpad: $('touchpad') };
 const LS_KEY = 'twolanes.settings.v3';
-const settings = { look: 0, radio: true, sound: true, map: true, cam: 0, season: null, autoSeasons: false, car: 'rosso', paint: null };
+const settings = { look: 0, radio: true, sound: true, map: true, cam: 0, season: null, autoSeasons: false, car: 'rosso', paint: null, mapRange: 420 };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); } catch (e) { /* storage unavailable */ }
+if (!MAP_RANGES.includes(settings.mapRange)) settings.mapRange = 420;
 function saveSettings() { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } }
 let started = false, paused = false, uiHidden = false, ready = false, simT = 0;
 let TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -2048,7 +2819,7 @@ ui.buttons.addEventListener('click', (e) => {
   e.stopPropagation();
   ({ chase: () => { setMenu(false); setChase(!chase.on); }, resume: () => setMenu(false), auto: () => setAuto(!autoDrive), cam: () => setCam(camMode + 1), time: nextTime, look: () => setLook(settings.look + 1), season: () => setSeason(seasonIdx + 1),
      photo: () => { setMenu(false); setPhoto(true); }, radio: () => setRadio(!radio.on), sound: () => setSound(!audio.on), map: () => { setMenu(false); setBigMap(true); }, minimap: () => setMap(!settings.map),
-     reset: () => { setMenu(false); returnToRoad(); toast('back on the road'); }, garage: () => { setMenu(false); setGarage(true); }, region: () => gotoRegion(nextRegion()), new: newRoad, help: toggleHelp })[a]();
+     reset: () => { setMenu(false); toast(returnToRoad()); }, garage: () => { setMenu(false); setGarage(true); }, region: () => gotoRegion(nextRegion()), new: newRoad, help: toggleHelp })[a]();
   e.target.blur();
 });
 ui.buttons.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -2079,11 +2850,11 @@ const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Arr
 addEventListener('keydown', (e) => {
   wakeAudio();
   if (!started) { const d = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (d >= 0) gotoRegion(REGION_ORDER[d]); else start(); return; }
+  if (bigMap.open) { bigMapKey(e, true); return; }
   const k = KEYMAP[e.code];
   if (k && !photo.on) { input[k] = true; e.preventDefault(); if (k === 'hand' && autoDrive) setAuto(false); return; }
   if (e.repeat) return;
   if (garageOpen) { if (e.code === 'KeyV' || e.code === 'Escape' || e.code === 'Enter') setGarage(false); return; }
-  if (bigMap.open) { if (e.code === 'KeyB' || e.code === 'Escape' || e.code === 'KeyM') setBigMap(false); else if (e.code === 'Equal' || e.code === 'NumpadAdd') { bigMap.scale = Math.min(3, bigMap.scale * 1.5); drawBigMap(); } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') { bigMap.scale = Math.max(0.04, bigMap.scale / 1.5); drawBigMap(); } return; }
   if (menuOpen && e.code !== 'Escape' && e.code !== 'KeyM' && e.code !== 'KeyH') return;
   if (photo.on) {
     if (e.code === 'Enter' || e.code === 'Space') { photo.save = true; e.preventDefault(); }
@@ -2094,7 +2865,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   switch (e.code) {
-    case 'KeyR': returnToRoad(); toast('back on the road'); break;
+    case 'KeyR': toast(returnToRoad()); break;
     case 'KeyE': setAuto(!autoDrive); break;
     case 'KeyC': setCam(camMode + 1); toast('camera · ' + CAM_MODES[camMode]); break;
     case 'KeyT': nextTime(); break;
@@ -2106,6 +2877,7 @@ addEventListener('keydown', (e) => {
     case 'KeyV': if (e.shiftKey) { setSound(!audio.on); toast(audio.on ? 'sound on' : 'muted'); } else setGarage(!garageOpen); break;
     case 'KeyM': setMenu(!menuOpen); break;
     case 'KeyB': if (e.shiftKey) setMap(!settings.map); else setBigMap(true); break;
+    case 'KeyO': cycleMapRange(); break;
     case 'KeyL': cycleHeadlights(); break;
     case 'KeyK': setChase(!chase.on); break;
     case 'KeyJ': audio.horn(); break;
@@ -2117,7 +2889,7 @@ addEventListener('keydown', (e) => {
     case 'Escape': if (menuOpen) setMenu(false); break; // the menu lives on M; Esc only closes it
   }
 });
-addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) input[k] = false; });
+addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) input[k] = false; if (bigMap.open) bigMapKey(e, false); });
 addEventListener('blur', () => { for (const k in input) input[k] = false; });
 canvas.addEventListener('pointerdown', (e) => {
   if (!started) { start(); return; }
@@ -2166,7 +2938,7 @@ canvas.addEventListener('wheel', (e) => { if (photo.on) { photo.dist = clamp(pho
   hold('gasBtn', 'up'); hold('brakeBtn', 'down'); hold('handBtn', 'hand');
   const tap = (id, fn) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
   tap('autoBtn', () => setAuto(!autoDrive));
-  tap('resetBtn', () => { returnToRoad(); toast('back on the road'); });
+  tap('resetBtn', () => { toast(returnToRoad()); });
   tap('chaseBtn', () => setChase(!chase.on));
   $('touchpad').addEventListener('contextmenu', (e) => e.preventDefault());
 }
@@ -2198,7 +2970,7 @@ function updateHud() {
   ui.clock.textContent = String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
   ui.seasonName.textContent = SEASONS[seasonIdx] + (rain > 0.3 ? ' · rain' : '');
   const near = world.landmarks().find((l) => Math.abs(l.s - car.s) < 140 && LANDMARK_NAME[l.id]);
-  const place = near ? LANDMARK_NAME[near.id] : PLACE[world.districtAt(car.z)] || REGION_NAME[REGION_ID];
+  const place = near && car.d < 200 ? LANDMARK_NAME[near.id] : car.d > 60 ? districtLabelAt(car.x, car.z) : PLACE[world.districtAt(car.z)] || REGION_NAME[REGION_ID];
   if (place !== lastPlace) { lastPlace = place; ui.region.textContent = place; ui.place.classList.remove('hidden'); clearTimeout(placeTimer); placeTimer = setTimeout(() => ui.place.classList.add('hidden'), 4000); }
 }
 
@@ -2225,7 +2997,7 @@ function renderFrame() {
 // Loading screen: rotating tips while the world builds, then three postcards shot in the real world.
 const TIPS = ['Press K to start a police chase.', 'V opens the garage: ten cars to choose from.', 'R puts you back on the road.', 'Shift+Z lets the seasons cycle on their own.',
   'F opens photo mode.', 'Space is the handbrake. Slide it.', 'Side streets are open: turn off the main road and explore.', 'T changes the time of day.',
-  'M opens the menu. B opens the city map: click anywhere to set a destination.', 'G switches city: Los Angeles, Miami, Chicago, New York.', 'Landmarks are named as you pass them.'];
+  'M opens the menu. B opens the city map: click anywhere to set a destination.', 'G switches city: Los Angeles, Miami, Chicago, New York.', 'Landmarks are named as you pass them.', 'O changes the minimap range. In the city map, 0 shows the whole city.'];
 let tipIdx = Math.floor(Math.random() * TIPS.length);
 const showTip = () => { const el = $('tip'); el.style.opacity = 0; setTimeout(() => { el.textContent = TIPS[tipIdx++ % TIPS.length]; el.style.opacity = 0.85; }, 400); };
 showTip();
@@ -2294,16 +3066,24 @@ function frame(now) {
     let dT = timeTarget - timeOfDay; if (dT < -0.5) dT += 1; if (dT > 0.5) dT -= 1;
     timeOfDay = (timeOfDay + dT * Math.min(1, dt * (dayCycle ? 10 : 1.4)) + 1) % 1;
     if (autoSeasons) { seasonTimer += dt; if (seasonTimer > 90) { seasonTimer = 0; setSeason(seasonIdx + 1); } }
-    if (ready && !frozen) { gatherFootprints(); stepPhysics(dt); updateTraffic(dt); updateGridCars(dt); updatePeds(dt); updateChase(dt); }
+    if (ready && !frozen) { gatherFootprints(); updateTraffic(dt); updateGridCars(dt); updateChase(dt); stepPhysics(dt); updatePeds(dt); }
   }
   applyCarPose();
+  renderNpcs(alpha);
   updateSky(paused ? 0 : dt);
   updateCamera(paused ? 0 : Math.min(dt, 0.05));
   updateStreetLights();
   if (ready) updateSignals();
   audio.update(frozen ? 0 : car.v, frozen ? 0 : throttle, car.d > ROAD_EDGE + 0.3);
-  if (started) { updateHud(); updateWaypoint(); mapTimer -= dt; if (settings.map && mapTimer <= 0 && !photo.on && !uiHidden) { mapTimer = 0.1; drawMap(); } }
-  renderFrame();
+  if (started) {
+    updateHud(); updateWaypoint();
+    if (bigMap.open) updateBigMap(rawDt);
+    else {
+      mapIdle(); updateMapStreet(dt);
+      mapTimer -= dt; if (settings.map && mapTimer <= 0 && !photo.on && !uiHidden) { mapTimer = 0.1; drawMap(); }
+    }
+  }
+  if (!bigMap.open || !started) renderFrame(); // the city map covers the whole screen
   if (photo.save) {
     photo.save = false;
     const a = document.createElement('a');
@@ -2316,8 +3096,51 @@ requestAnimationFrame(frame);
 
 // Hooks for the automated tests (tests/smoke.cjs)
 window.__game = {
-  setBigMap, bigMap, setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
+  setBigMap, bigMap, mapZoom: (s, ax, ay, instant) => mapZoom(s, ax, ay, instant), mapPan: (dx, dz) => { bigMap.cx += dx; bigMap.cz += dz; clampView(); bigMap.dirty = true; }, mapView, mapFit: () => mapFit(),
+  mapStats: () => ({ tiles: tiles.size, queue: bakeQueue.size, lastMs: mapStat.lastMs, bakeMs: mapStat.bakeMs, miniMs: mapStat.miniMs, scale: bigMap.scale, target: bigMap.target, labels: { ...mapStat.labels }, feet: footCache.size, bldg: [...tiles.values()].reduce((a, t) => a + (t.z <= 1 ? t.nb : 0), 0) }),
+  drawBigMap, drawMap, cycleMapRange, settings, screenToWorld: (x, y) => screenToWorld(x, y), setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
-  state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size }),
+  state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size, wetTime, simT, y: car.y, mapRange: settings.mapRange }),
 };
+
+// rigid-body test hooks
+const boxView = (o, x, z, h) => ({ id: o.id || 0, kind: o.kind, x, z, h, cx: x + Math.sin(h) * o.oz, cz: z + Math.cos(h) * o.oz, hl: o.hl, hw: o.hw, oz: o.oz, vx: o.vx, vz: o.vz, w: o.w, mode: o.mode, v: o.v });
+function playerView() { return { kind: 'player', hl: player.half.hl, hw: player.half.hw, oz: player.half.oz, vx: car.vx, vz: car.vz, w: car.yawRate, mode: 'ai', v: car.v }; }
+Object.assign(window.__game, {
+  bodies: () => [{ ...boxView(playerView(), car.x, car.z, car.h), pitch: car.bodyPitch, roll: car.bodyRoll }, ...allNpcs().map((o) => boxView(o, o.x, o.z, o.h))],
+  renderBoxes: () => [boxView(playerView(), player.car.position.x, player.car.position.z, player.car.rotation.y),
+    ...allNpcs().filter((o) => o.mesh.visible).map((o) => boxView(o, o.mesh.position.x, o.mesh.position.z, o.mesh.rotation.y))],
+  spawnTestCar(kind, x, z, h, v = 0) {
+    if (kind === 'cop') {
+      const rig = copPool.find((r) => !chase.cops.some((c) => c.rig === r)); if (!rig) return null;
+      const c = { rig, x, z, h, v, hit: 0, want: v, tx: x + Math.sin(h) * 100, tz: z + Math.cos(h) * 100 };
+      initBody(c, 'cop', rig.mesh, 1800); c.vx = Math.sin(h) * v; c.vz = Math.cos(h) * v; chase.cops.push(c); rig.mesh.visible = true;
+      return c.id;
+    }
+    if (kind === 'grid') {
+      if (!gridPool.length) return null;
+      const leg = { x0: x, z0: z, dx: Math.sin(h), dz: Math.cos(h), x1: x + Math.sin(h) * 1e4, z1: z + Math.cos(h) * 1e4, len: 1e4, art: false, lanes: [0], v0: Math.max(v, 1) };
+      const c = spawnGridCar(x, z, leg, v, 0); c.want = c.v0 = v; c.next = leg;
+      return c.id;
+    }
+    if (!trafficPool.length) return null;
+    roadQuery(x, z, _tq);
+    const lane = Math.cos(h - Math.atan2(_tq.dx, _tq.dz)) >= 0 ? 1 : -1;
+    const t = spawnTraffic(_tq.s, _tq.lat, lane, v);
+    t.v0 = Math.max(v, 0.01); t.want = v; t.test = true;
+    return t.id;
+  },
+  clearNpcs() { while (traffic.length) despawnNpc(traffic, trafficPool, 0); while (gridCars.length) despawnNpc(gridCars, gridPool, 0); },
+  setPlayer(o) { placeCar(o.x ?? car.x, o.z ?? car.z, o.h ?? car.h, 0); car.vx = o.vx ?? 0; car.vz = o.vz ?? 0; savePrev(); },
+  teleport(x, z, h = 0) { world.ensureRoadZ(z + 400); placeCar(x, z, h, 0); },
+  // the game's own footprint → box mapping (h = +rot, hl = halfZ, hw = halfX) against a car box; for the T1 check
+  footContact(box, f) {
+    const A = { ...box }; boxOf(A);
+    const s = Math.sin(f[2]), c = Math.cos(f[2]);
+    const S = { cx: f[0], cz: f[1], fx: s, fz: c, rx: c, rz: -s, hl: f[4], hw: f[3] };
+    const out = {}; return obbContact(A, S, out) ? out.pen : 0;
+  },
+  player: () => player, playerHalf: () => ({ ...player.half }),
+  npcMeshes: () => [...trafficPool, ...gridPool, ...copPool.map((c) => c.mesh), ...allNpcs().map((o) => o.mesh)], mapTheme: MAP_THEME, physStats: () => ({ physMs: stats.physMs, hitJ }),
+});

@@ -22,7 +22,7 @@ function pump() {
   busy = true;
   const m = queue.shift();
   try {
-    const r = m.type === 'chunk' ? gen.chunk(m.cx, m.cz) : gen.segment(m.k);
+    const r = m.type === 'chunk' ? gen.chunk(m.cx, m.cz, m.lod || 0) : gen.segment(m.k);
     self.postMessage(r.msg, r.transfer);
   } catch (err) {
     self.postMessage({ type: 'error', key: m.key, message: String((err && err.stack) || err) });

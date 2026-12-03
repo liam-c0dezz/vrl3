@@ -49,7 +49,7 @@
   <div id="wp" hidden><i id="wpArrow">▲</i><span id="wpDist"></span></div>
 </div>
 
-<div id="mapwrap" class="hidden"><canvas id="map"></canvas></div>
+<div id="mapwrap" class="hidden"><canvas id="map" title="Tap or press O: change range"></canvas><div id="mapStreet"></div></div>
 
 <div id="bigmap" class="hidden" role="dialog" aria-label="City map">
   <canvas id="bigmapCv"></canvas>
@@ -58,6 +58,8 @@
     <span id="bmInfo"></span>
   </div>
   <div class="bm-bar">
+    <button data-bm="fit">Whole city<kbd>0</kbd></button>
+    <button data-bm="legend">Legend<kbd>L</kbd></button>
     <button data-bm="next">Next landmark</button>
     <button data-bm="clear">Clear destination</button>
     <button data-bm="me">Centre on car</button>
@@ -123,6 +125,8 @@
     <tr><td>V</td><td>Garage: ten cars, paint</td></tr>
     <tr><td>M</td><td>Menu (Esc closes it)</td></tr>
     <tr><td>B / Shift+B</td><td>City map: drag, scroll, click to set a destination / minimap on/off</td></tr>
+    <tr><td>O</td><td>Minimap range: 420 m · 1.2 km · 3 km (or tap the minimap)</td></tr>
+    <tr><td>In the city map</td><td>Arrows/WASD pan (Shift faster) · +/− zoom · 0 whole city · C/Space centre on the car · L legend</td></tr>
     <tr><td>Q / Shift+V</td><td>Radio / all sound</td></tr>
     <tr><td>G / N</td><td>Next city (LA → Miami → Chicago → New York) / new road</td></tr>
     <tr><td>U / P</td><td>Hide interface / pause</td></tr>

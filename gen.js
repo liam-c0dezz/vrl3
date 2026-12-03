@@ -1,7 +1,7 @@
 // Geometry generation for terrain chunks and road segments (plants, props, the whole city).
 // Runs in a Web Worker (gen-worker.js) so building the world never stalls the frame; it only
 // produces typed arrays, which the main thread turns into meshes.
-import { createWorld, mulberry32, clamp, lerp, sstep, smooth, K } from './world.js';
+import { createWorld, mulberry32, clamp, lerp, sstep, smooth, K, STREET_NAMES_BY_REGION } from './world.js';
 import { createLandmarks } from './landmarks.js';
 
 // Season shader categories, stored per vertex in aSea.x (aSea.y = a random 0..1).
@@ -9,12 +9,7 @@ export const S = { NONE: 0, DECID: 1, GROUND: 2, PALM: 3, EVER: 4, FLOWER: 5 };
 
 // Facade textures tile 8 window bays × 8 floors; these are a bay's width and a floor's height.
 export const FACADE = { deco: [3.0, 3.4], condo: [3.6, 3.2], tower: [1.6, 3.8], house: [3.0, 3.0], brick: [2.4, 3.4] };
-export const STREET_NAMES_BY_REGION = {
-  ca: ['Sunset Blvd', 'Wilshire Blvd', 'Vine St', 'Hollywood Blvd', 'Figueroa St', 'Melrose Ave', 'Ocean Ave', 'Pico Blvd', 'La Brea Ave', 'Santa Monica Blvd', 'Grand Ave', 'Fairfax Ave', 'Olympic Blvd', 'Main St', 'Venice Blvd', 'Highland Ave'],
-  sf: ['Ocean Dr', 'Collins Ave', 'Lincoln Rd', 'Brickell Ave', 'Biscayne Blvd', 'Alton Rd', 'Washington Ave', 'Coral Way', 'Flagler St', 'Espanola Way', 'Meridian Ave', 'Calle Ocho', 'Bay Rd', '5th St', 'Euclid Ave', 'Michigan Ave'],
-  chi: ['Michigan Ave', 'State St', 'Wacker Dr', 'LaSalle St', 'Lake Shore Dr', 'Randolph St', 'Madison St', 'Clark St', 'Dearborn St', 'Monroe St', 'Wabash Ave', 'Adams St', 'Halsted St', 'Rush St', 'Oak St', 'Division St'],
-  ny: ['5th Ave', 'Broadway', 'Park Ave', 'Madison Ave', 'Lexington Ave', '7th Ave', 'W 42nd St', 'W 34th St', 'Canal St', 'Houston St', 'Bleecker St', 'W 57th St', '6th Ave', 'Wall St', 'Bowery', 'E 14th St'],
-};
+export { STREET_NAMES_BY_REGION };
 export const STREET_NAMES = STREET_NAMES_BY_REGION.sf;
 export const SIGN_WORDS = ['HOTEL', 'CAFE', 'MOTEL', 'BAR', 'SURF', 'TACOS', 'DELI', 'GELATO', 'BOOKS', 'RECORDS', 'LIQUOR', 'PHARMACY', 'DINER', 'SALON', 'BAKERY', 'SUSHI'];
 
@@ -32,13 +27,25 @@ export function createGen(THREE, seed, region) {
   // ---------------------------------------------------------------------------
   // Accumulators: one per material group, non-indexed triangles
   // ---------------------------------------------------------------------------
-  class Acc {
-    constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.s = []; }
-    v(x, y, z, nx, ny, nz, u, v, c, st, sr) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.u.push(u, v); this.c.push(c[0], c[1], c[2]); this.s.push(st, sr); }
-    out() { return { position: new Float32Array(this.p), normal: new Float32Array(this.n), uv: new Float32Array(this.u), color: new Float32Array(this.c), aSea: new Float32Array(this.s) }; }
+  class Acc { // growable typed buffers (no per-vertex JS-array churn)
+    constructor() { this.k = 0; this.cap = 0; this.grow(192); this.p = { length: 0 }; }
+    grow(cap) {
+      const cp = (a, n) => { const b = new Float32Array(cap * n); if (a) b.set(a.subarray(0, this.k * n)); return b; };
+      this.P = cp(this.P, 3); this.N = cp(this.N, 3); this.U = cp(this.U, 2); this.C = cp(this.C, 3); this.S = cp(this.S, 2); this.cap = cap;
+    }
+    v(x, y, z, nx, ny, nz, u, v, c, st, sr) {
+      const k = this.k;
+      if (k === this.cap) this.grow(this.cap * 2);
+      const P = this.P, N = this.N, k3 = k * 3, k2 = k * 2;
+      P[k3] = x; P[k3 + 1] = y; P[k3 + 2] = z; N[k3] = nx; N[k3 + 1] = ny; N[k3 + 2] = nz;
+      this.C[k3] = c[0]; this.C[k3 + 1] = c[1]; this.C[k3 + 2] = c[2];
+      this.U[k2] = u; this.U[k2 + 1] = v; this.S[k2] = st; this.S[k2 + 1] = sr;
+      this.k = k + 1; this.p.length = this.k * 3;
+    }
+    out() { const k = this.k; return { position: this.P.slice(0, k * 3), normal: this.N.slice(0, k * 3), uv: this.U.slice(0, k * 2), color: this.C.slice(0, k * 3), aSea: this.S.slice(0, k * 2) }; }
   }
   class Groups {
-    constructor(ox, oz) { this.ox = ox; this.oz = oz; this.m = {}; this.foot = []; } // foot: solid footprints [x, z, rot, halfX, halfZ]
+    constructor(ox, oz) { this.ox = ox; this.oz = oz; this.m = {}; this.foot = []; this.footS = []; } // foot: solid footprints [x, z, rot, halfX, halfZ]
     g(name) { return this.m[name] || (this.m[name] = new Acc()); }
     out() {
       const groups = {}, transfer = [];
@@ -47,9 +54,9 @@ export function createGen(THREE, seed, region) {
         const o = this.m[k].out(); groups[k] = o;
         for (const kk in o) transfer.push(o[kk].buffer);
       }
-      const foot = new Float32Array(this.foot);
-      transfer.push(foot.buffer);
-      return { groups, transfer, foot };
+      const foot = new Float32Array(this.foot), footS = new Float32Array(this.footS);
+      transfer.push(foot.buffer, footS.buffer);
+      return { groups, transfer, foot, footS };
     }
   }
   // A world-space quad (a,b,c,d) with an outward normal; the winding is fixed up automatically.
@@ -159,12 +166,12 @@ export function createGen(THREE, seed, region) {
   }
   function palm(height, n, len, width, lean, tiltMin, tiltMax, droop, opts = {}) {
     const parts = [];
-    const segs = 6;
+    const segs = opts.lite ? 3 : 6;
     const off = (t) => lean * t * t * height * 0.12;
     for (let i = 0; i < segs; i++) {
       const y0 = (i / segs) * height, h = height / segs;
       const r0 = lerp(opts.r0 || 0.3, opts.r1 || 0.18, i / segs), r1 = lerp(opts.r0 || 0.3, opts.r1 || 0.18, (i + 1) / segs);
-      const g = new THREE.CylinderGeometry(r1, r0, h * 1.02, 10).translate(0, h / 2, 0);
+      const g = new THREE.CylinderGeometry(r1, r0, h * 1.02, opts.lite ? 6 : 10).translate(0, h / 2, 0);
       const a = Math.atan2(off((i + 1) / segs) - off(i / segs), h);
       g.applyMatrix4(M4.makeRotationZ(-a)).translate(off(i / segs), y0, 0);
       parts.push([g, 0, S.PALM]);
@@ -177,8 +184,8 @@ export function createGen(THREE, seed, region) {
       const tilt = lerp(tiltMin, tiltMax, ((k * 0.618) % 1));
       parts.push([frondGeo(len * (0.85 + ((k * 0.37) % 0.3)), width, yaw, tilt, droop, tx, top, 0), 1, S.EVER, true]);
     }
-    if (opts.nuts) for (let k = 0; k < 4; k++) parts.push([ball(0.16, 1, 1, 1, tx + Math.cos(k * 1.6) * 0.3, top - 0.25, Math.sin(k * 1.6) * 0.3, 8), 2, S.NONE]);
-    if (opts.head) parts.push([ball(opts.head, 1, 1.2, 1, tx, top, 0, 10), 2, S.EVER]);
+    if (opts.nuts && !opts.lite) for (let k = 0; k < 4; k++) parts.push([ball(0.16, 1, 1, 1, tx + Math.cos(k * 1.6) * 0.3, top - 0.25, Math.sin(k * 1.6) * 0.3, 8), 2, S.NONE]);
+    if (opts.head) parts.push([ball(opts.head, 1, 1.2, 1, tx, top, 0, opts.lite ? 8 : 10), 2, S.EVER]);
     return bake(parts);
   }
 
@@ -301,7 +308,7 @@ export function createGen(THREE, seed, region) {
       B('trim', f * (fx + 0.09), y0 + h - 0.06, zc, 0.16, 0.12, gw + 0.12, frame, null, { ao: false });
       const dz = zc - gw / 2 + ((((r() * n) | 0) + 0.5) * gw) / n; // a door in one bay
       B('trim', f * (fx + 0.08), y0, dz, 0.06, Math.min(2.4, h * 0.78), Math.min(1.2, gw / n - 0.3), mul3(frame, 0.6), null, { ao: false });
-      B('chrome', f * (fx + 0.13), y0 + 1.05, dz + 0.3, 0.04, 0.5, 0.04, WHITE, null, { ao: false });
+      B('trim', f * (fx + 0.13), y0 + 1.05, dz + 0.3, 0.04, 0.5, 0.04, METAL, null, { ao: false });
       if (!awning) return;
       const ac = pickOf(r, ACCENT), striped = r() < 0.45, ax0 = fx + 0.05, ax1 = fx + 1.5, ay0 = y0 + h + 0.15, ay1 = y0 + h - 0.5;
       const strips = striped ? Math.max(2, Math.round(gw / 0.6)) : 1;
@@ -432,6 +439,18 @@ export function createGen(THREE, seed, region) {
         B('trim', f * (d / 2 + 0.55), 1.2, 0, 1.1, nf * FH - 0.6, w * 0.5, mul3(c, 1.08), null, { ao: false });
         B('glass', f * (d / 2 + 1.12), 1.6, 0, 0.04, nf * FH - 1.6, w * 0.42, WHITE);
       }
+    } else if (kind === 'warehouse') { // flat-roofed shed: parapet, roll-up doors, a loading dock, clerestory glass
+      const H = 7 + r() * 5, c = pickOf(r, [CONCRETE, col('#a8a090'), col('#8a5a44'), col('#c8c0b0'), col('#9aa4a8'), col('#7a6a5a')]);
+      B('trim', 0, 0, 0, d, H, w, c);
+      B('trim', 0, H, 0, d + 0.3, 0.7, w + 0.3, mul3(c, 0.82), null, { ao: false });
+      B('glass', f * (d / 2 + 0.02), H - 2.4, 0, 0.04, 1.1, w - 2, WHITE, null, { ao: false });
+      const nd = Math.max(1, Math.floor(w / 9));
+      for (let i = 0; i < nd; i++) B('trim', f * (d / 2 + 0.04), 0, -w / 2 + (w / nd) * (i + 0.5), 0.08, 4.4, Math.min(4, w / nd - 1.5), col('#5a5e64'), null, { ao: false });
+      if (hero) {
+        B('trim', f * (d / 2 + 1.2), 0, 0, 2.4, 1.2, w * 0.6, CONCRETE, null, { ao: false });
+        if (r() < 0.5) rooftop(G, r, x, y, z, rot, w, d, H + 0.7);
+        if (r() < 0.4) { const cs = Math.cos(rot), sn = Math.sin(rot), tx = -f * d * 0.3, tz = w * 0.3; tpl(G, 'trim', T.cyl8, x + tx * cs + tz * sn, y + H + 0.7, z - tx * sn + tz * cs, 0, 1.4, 3.0, [METAL, METAL, METAL]); }
+      }
     } else if (kind === 'shop') {
       const H = 4.8, c = pickOf(r, TEMP ? MASONRY : DECO);
       B('facade_deco', 0, 0, 0, d, H, w, c, [0, 0, 0.02, 0.98]);
@@ -488,7 +507,7 @@ export function createGen(THREE, seed, region) {
     return [c, st];
   }
 
-  function chunk(cx, cz) {
+  function chunk(cx, cz, lod = 0) {
     const ox = cx * CHUNK, oz = cz * CHUNK, st = CHUNK / RES;
     W.ensureRoadZ(oz + CHUNK + K.CELL * 3);
     for (let j = 0; j < NB; j++) for (let i = 0; i < NB; i++) {
@@ -497,6 +516,7 @@ export function createGen(THREE, seed, region) {
     }
     const pos = new Float32Array(N1 * N1 * 3), nrm = new Float32Array(N1 * N1 * 3), cols = new Float32Array(N1 * N1 * 3), sea = new Float32Array(N1 * N1 * 2);
     const cityAt = (d) => sstep(44, 52, d);
+    const inCity = W.inBox(ox + CHUNK / 2, oz + CHUNK / 2), cg = inCity ? cityGroundFn(cx, cz) : null;
     for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
       const b = (j + 1) * NB + (i + 1), v = j * N1 + i, h = hBuf[b];
       pos[v * 3] = i * st; pos[v * 3 + 1] = h; pos[v * 3 + 2] = j * st;
@@ -504,8 +524,12 @@ export function createGen(THREE, seed, region) {
       const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
       nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
       const x = ox + i * st, z = oz + j * st;
-      const dz = W.districtAt(z), isCity = dz !== 'coast' && dz !== 'causeway';
-      const [c, s] = CA && !isCity ? caGround(x, z, h, ny, dBuf[b]) : sfGround(x, z, h, dBuf[b], i * st, j * st, isCity ? cityAt(dBuf[b]) : 0);
+      let c, s;
+      if (cg) [c, s] = cg(x, z, h, dBuf[b], ny);
+      else {
+        const dz = W.districtAt(z), isCity = dz !== 'coast' && dz !== 'causeway';
+        [c, s] = CA && !isCity ? caGround(x, z, h, ny, dBuf[b]) : sfGround(x, z, h, dBuf[b], i * st, j * st, isCity ? cityAt(dBuf[b]) : 0);
+      }
       cols[v * 3] = c[0]; cols[v * 3 + 1] = c[1]; cols[v * 3 + 2] = c[2];
       sea[v * 2] = s; sea[v * 2 + 1] = 0.5 + 0.5 * noise(x / 13, z / 13);
     }
@@ -518,16 +542,17 @@ export function createGen(THREE, seed, region) {
     const G = new Groups(ox, oz);
     const rr = mulberry32((cx * 73856093) ^ (cz * 19349663) ^ seed);
     const sample = (lx, lz) => { const gi = clamp(Math.round(lx / st), 0, RES), gj = clamp(Math.round(lz / st), 0, RES); return (gj + 1) * NB + (gi + 1); };
-    if (CA && W.districtAt(oz + CHUNK / 2) === 'coast') caPlants(G, rr, ox, oz, st, sample);
+    if (inCity) cityChunk(G, rr, cx, cz, ox, oz, st, sample);
+    else if (CA && W.districtAt(oz + CHUNK / 2) === 'coast') caPlants(G, rr, ox, oz, st, sample);
     else sfChunk(G, rr, cx, cz, ox, oz, st, sample);
-    const { groups, transfer, foot } = G.out();
+    const { groups, transfer, foot, footS } = G.out();
     const terrain = { position: pos, normal: nrm, color: cols, aSea: sea, index: idx };
     transfer.push(pos.buffer, nrm.buffer, cols.buffer, sea.buffer, idx.buffer);
-    return { msg: { type: 'chunk', cx, cz, ox, oz, terrain, groups, foot }, transfer };
+    return { msg: { type: 'chunk', cx, cz, ox, oz, terrain, groups, foot, footS }, transfer };
   }
 
-  function caPlants(G, rr, ox, oz, st, sample) {
-    for (let t = 0; t < 110; t++) {
+  function caPlants(G, rr, ox, oz, st, sample, tries = 110) {
+    for (let t = 0; t < tries; t++) {
       const lx = rr() * CHUNK, lz = rr() * CHUNK, x = ox + lx, z = oz + lz, b = sample(lx, lz);
       if (dBuf[b] < ROAD_EDGE + 4.5) continue;
       if (Math.abs(hBuf[b - 1] - hBuf[b + 1]) + Math.abs(hBuf[b - NB] - hBuf[b + NB]) > 2.4 * st) continue;
@@ -615,29 +640,8 @@ export function createGen(THREE, seed, region) {
     const zc = oz + CHUNK / 2, dist = W.districtAt(zc);
     const C = (a, b) => mix3(col(a), col(b), rr());
     const palmC = () => treeCols(rr());
-    const cocoC = () => treeCols(rr(), true);
-    const STREET_PALM = streetTree(0.9), BEACH_PALM = CA ? T.fanPalm : TEMP ? T.street : T.coconut;
-    // shoreline & beach dressing
-    for (let t = 0; t < 70; t++) {
-      const lx = rr() * CHUNK, lz = rr() * CHUNK, x = ox + lx, z = oz + lz, b = sample(lx, lz);
-      const h = hBuf[b], d = dBuf[b];
-      if (d < ROAD_EDGE + 6) continue;
-      const u = (x - W.roadXAtZ(z)) * W.OCEAN_SIDE, c0 = W.coastDist(z);
-      if (MIA && h > -0.6 && h < 0.7 && rr() < 0.5) { tpl(G, 'props', T.mangrove, x, h, z, rr() * 6, 0.8 + rr() * 0.5, 0.8 + rr() * 0.4, [col(0x5a4a3a), C(0x2f5a3a, 0x3f6a40), C0], rr()); continue; }
-      if (!NY && u > c0 - 70 && h > 0.7 && h < 1.9) { // the beach
-        const k = rr();
-        if (k < 0.08) tpl(G, 'props', BEACH_PALM, x, h - 0.1, z, rr() * 6, 0.9 + rr() * 0.3, 0.9 + rr() * 0.3, CA ? palmC() : cocoC(), rr());
-        else if (k < 0.16 && u < c0 - 15) tpl(G, 'props', T.seagrape, x, h, z, rr() * 6, 1 + rr() * 0.4, 1, [C0, C(0x4a7a3a, 0x5f8a40), C0], rr());
-        else if (k < 0.3 && u > c0 - 50) tpl(G, 'trim', T.umbrella, x, h, z, rr() * 6, 1, 1, [WHITE, pickOf(rr, ACCENT), pickOf(rr, DECO)], 0);
-      }
-    }
-    if (!TEMP && rr() < 0.3) { // a lifeguard hut
-      const lx = 10 + rr() * 44, lz = 10 + rr() * 44, x = ox + lx, z = oz + lz, b = sample(lx, lz), h = hBuf[b];
-      const u = (x - W.roadXAtZ(z)) * W.OCEAN_SIDE, c0 = W.coastDist(z);
-      if (u > c0 - 45 && u < c0 - 8 && h > 0.6 && h < 1.9 && dBuf[b] > 15) {
-        tpl(G, 'trim', T.hut, x, h, z, W.OCEAN_SIDE > 0 ? -Math.PI / 2 : Math.PI / 2, 1, 1, [WHITE, pickOf(rr, DECO), pickOf(rr, ACCENT)], 0);
-      }
-    }
+    const STREET_PALM = streetTree(0.9);
+    shoreDressing(G, rr, ox, oz, sample, true);
     if (dist === 'causeway' || dist === 'coast') return;
     // city blocks: the chunk is a block; streets run along its edges
     const okAt = (lx, lz) => {
@@ -680,8 +684,8 @@ export function createGen(THREE, seed, region) {
       box(G, 'trim', x, y, z, 0, 0, 0, 0, 0.18, 4.6, 0.18, DARK, null, { ao: false });
       box(G, 'trim', x, y + 3.2, z, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
       for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', x, y + 3.2 + dy - 0.1, z - 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
-      atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, (cx * 5 + cz * 3 & 15), 4);
-      atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, (cx * 7 + cz * 11 & 15), 4);
+      atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, (cx * 5 + cz * 3 & 15), 16);
+      atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, (cx * 7 + cz * 11 & 15), 16);
       for (let k2 = 0; k2 < 2; k2++) { // manhole covers in the lanes
         const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8), yb = hBuf[sample(mx - ox, 0)];
         if (okAt(mx - ox, 12)) tpl(G, 'trim', T.cyl, mx, yb + 0.03, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
@@ -739,15 +743,645 @@ export function createGen(THREE, seed, region) {
     }
   }
 
+  function shoreDressing(G, rr, ox, oz, sample, beachOK) { // shoreline & beach dressing (both the legacy grid and the city)
+    const C = (a, b) => mix3(col(a), col(b), rr());
+    const palmC = () => treeCols(rr());
+    const cocoC = () => treeCols(rr(), true);
+    const STREET_PALM = streetTree(0.9), BEACH_PALM = CA ? T.fanPalm : TEMP ? T.street : T.coconut;
+    for (let t = 0; t < 70; t++) {
+      const lx = rr() * CHUNK, lz = rr() * CHUNK, x = ox + lx, z = oz + lz, b = sample(lx, lz);
+      const h = hBuf[b], d = dBuf[b];
+      if (d < ROAD_EDGE + 6) continue;
+      const u = (x - W.roadXAtZ(z)) * W.OCEAN_SIDE, c0 = W.coastDist(z);
+      if (MIA && h > -0.6 && h < 0.7 && rr() < 0.5) { tpl(G, 'props', T.mangrove, x, h, z, rr() * 6, 0.8 + rr() * 0.5, 0.8 + rr() * 0.4, [col(0x5a4a3a), C(0x2f5a3a, 0x3f6a40), C0], rr()); continue; }
+      if (!NY && beachOK && u > c0 - 70 && h > 0.7 && h < 1.9) { // the beach
+        const k = rr();
+        if (k < 0.08) tpl(G, 'props', BEACH_PALM, x, h - 0.1, z, rr() * 6, 0.9 + rr() * 0.3, 0.9 + rr() * 0.3, CA ? palmC() : cocoC(), rr());
+        else if (k < 0.16 && u < c0 - 15) tpl(G, 'props', T.seagrape, x, h, z, rr() * 6, 1 + rr() * 0.4, 1, [C0, C(0x4a7a3a, 0x5f8a40), C0], rr());
+        else if (k < 0.3 && u > c0 - 50) tpl(G, 'trim', T.umbrella, x, h, z, rr() * 6, 1, 1, [WHITE, pickOf(rr, ACCENT), pickOf(rr, DECO)], 0);
+      }
+    }
+    if (!TEMP && rr() < 0.3) { // a lifeguard hut
+      const lx = 10 + rr() * 44, lz = 10 + rr() * 44, x = ox + lx, z = oz + lz, b = sample(lx, lz), h = hBuf[b];
+      const u = (x - W.roadXAtZ(z)) * W.OCEAN_SIDE, c0 = W.coastDist(z);
+      if (u > c0 - 45 && u < c0 - 8 && h > 0.6 && h < 1.9 && dBuf[b] > 15) {
+        tpl(G, 'trim', T.hut, x, h, z, W.OCEAN_SIDE > 0 ? -Math.PI / 2 : Math.PI / 2, 1, 1, [WHITE, pickOf(rr, DECO), pickOf(rr, ACCENT)], 0);
+      }
+    }
+  }
+
+  // ===========================================================================
+  // The open city (design-2 §3): streets from the world lattice, nodes, furniture, parked cars,
+  // cell-based lots and parks. Each chunk paves the edges it owns (its W and S edges) and the
+  // node at its SW corner, and builds the lots whose centre lies inside it.
+  // ===========================================================================
+  const YEL = col('#e8c25a'), KERB = col('#a8a298'), RAILC = col('#8a9096');
+  const PCAR = ['#c0392b', '#1f5fa8', '#f4f0e8', '#26282c', '#8a9096', '#2a8a4a', '#d8b02a', '#5a3a6a', '#b8b8b0', '#3a4a5a'].map(col);
+  // lighter trees for the city's thousands of streets (detail-1 canopies, fewer fronds)
+  const B8 = (r, sx, sy, sz, x, y, z) => ball(r, sx, sy, sz, x, y, z, 8);
+  const LT = {
+    street: bake([[stick(0.2, 0.12, 3.2, 0, 0, 0, 6), 0, 0], [B8(1.5, 1.1, 0.9, 1.1, 0, 5.0), 1, S.DECID], [B8(1.1, 1.1, 0.9, 1.0, 1.1, 4.4, 0.5), 1, S.DECID], [B8(1.0, 1.0, 0.9, 1.1, -1.0, 4.6, -0.5), 1, S.DECID]]),
+    elm: bake([[stick(0.42, 0.26, 4.6, 0, 0, 0, 6), 0, 0], [B8(2.6, 1.3, 0.75, 1.3, 0, 7.4), 1, S.DECID], [B8(2.0, 1.2, 0.8, 1.1, 2.2, 6.6, 0.8), 1, S.DECID], [B8(1.9, 1.1, 0.8, 1.2, -2.1, 6.8, -0.9), 1, S.DECID]]),
+    fanPalm: palm(13, 8, 3.0, 0.45, 1, 0.15, 0.6, 0.18, { head: 0.55, r0: 0.28, r1: 0.18, lite: true }),
+    datePalm: palm(6.5, 11, 4.2, 0.55, 0.4, -0.25, 0.55, 0.22, { head: 0.65, r0: 0.4, r1: 0.32, lite: true }),
+    royal: palm(14, 9, 4.2, 0.55, 0.15, 0.55, -0.25, 0.28, { shaft: 2.0, r0: 0.34, r1: 0.26, lite: true }),
+    coconut: palm(9, 10, 3.8, 0.5, 2.4, 0.35, -0.55, 0.38, { r0: 0.25, r1: 0.18, lite: true }),
+    banyan: bake([[stick(0.9, 0.6, 3.5, 0, 0, 0, 6), 0, 0], [B8(4.5, 1.5, 0.55, 1.5, 0, 5.6), 1, S.EVER], [B8(3.2, 1.4, 0.6, 1.4, 3.8, 5.0, 1.0), 1, S.EVER], [B8(3.0, 1.4, 0.6, 1.4, -3.6, 5.1, -1.2), 1, S.EVER]]),
+  };
+  const cStreetTree = (r) => (TEMP ? LT.street : CA ? LT.fanPalm : r < 0.5 ? LT.coconut : LT.royal);
+  const cParkTree = (r) => (TEMP ? (r < 0.6 ? LT.elm : LT.street) : CA ? (r < 0.6 ? LT.fanPalm : LT.datePalm) : r < 0.5 ? LT.royal : LT.coconut);
+  T.pcar = bake([
+    [new THREE.BoxGeometry(4.3, 0.72, 1.8).translate(0, 0.66, 0), 0, 0, true],
+    [new THREE.BoxGeometry(2.3, 0.58, 1.6).translate(-0.25, 1.3, 0), 1, 0, true],
+    ...[[-1.35, -0.82], [-1.35, 0.82], [1.35, -0.82], [1.35, 0.82]].map(([a, b]) => [new THREE.BoxGeometry(0.62, 0.62, 0.26).translate(a, 0.31, b), 2, 0, true]),
+  ]);
+  const hAt = (x, z) => W.heightAt(x, z, _q2);
+  const infoOf = (kind, idx, x, z) => W.lineInfoAt(kind, idx, x, z);
+  // the paved surface height of a city street at (x, z): bridge decks, else the ground (lifted to meet the boulevard)
+  function streetY(x, z) {
+    const b = W.bridgeAt(x, z);
+    if (b !== null) return b + 0.02;
+    const h = W.heightAt(x, z, _q2);
+    return h + 0.05 + 0.2 * sstep(FLAT + 31, FLAT, _q2.d);
+  }
+  const xEdgeAt = (i, j) => W.edgeOn(0, i, j) || W.edgeOn(0, i, j - 1);
+  const zEdgeAt = (i, j) => W.edgeOn(1, i, j) || W.edgeOn(1, i - 1, j);
+  const halfX = (i, z) => infoOf(0, i, i * CHUNK, z).half, halfZ = (j, x) => infoOf(1, j, x, j * CHUNK).half;
+  const roadD = (x, z) => { W.roadQuery(x, z, _q2); return _q2.d; };
+  const sandAt = (x, z) => (x - W.roadXAtZ(z)) * W.OCEAN_SIDE > W.coastDist(z) - 70;
+  const pushS = (G, x, z, rot, hx, hz) => G.footS.push(x, z, rot, hx, hz);
+
+  // pave one lattice edge: asphalt, paint by street type, an arterial's median, a bridge deck
+  function paveEdge(G, rr, kind, i, j, eOn, budget) {
+    const x0 = i * CHUNK, z0 = j * CHUNK;
+    const info = infoOf(kind, kind ? j : i, kind ? x0 + 32 : x0, kind ? z0 : z0 + 32), H = info.half;
+    let t0 = 0, t1 = CHUNK, n0 = 0, n1 = 0; // n0/n1: half-width of the crossing street at each end (0 = no crossing)
+    if (kind === 0) {
+      if (zEdgeAt(i, j)) n0 = halfZ(j, x0);
+      if (zEdgeAt(i, j + 1)) n1 = halfZ(j + 1, x0);
+      if (n0 && !W.edgeOn(0, i, j - 1)) t0 = -n0;
+      if (n1 && !W.edgeOn(0, i, j + 1)) t1 = CHUNK + n1;
+    } else {
+      if (xEdgeAt(i, j)) { n0 = halfX(i, z0); t0 = n0; }
+      if (xEdgeAt(i + 1, j)) { n1 = halfX(i + 1, z0); t1 = CHUNK - n1; }
+      if (!n0 && zEdgeAt(i, j)) n0 = 0.01;
+      if (!n1 && zEdgeAt(i + 1, j)) n1 = 0.01;
+    }
+    const P = (u, a) => (kind === 0 ? [x0 + a, z0 + u] : [x0 + u, z0 + a]);
+    const flip = kind === 1;
+    const steps = [];
+    for (let t = t0; t < t1 - 0.01; t += 4) steps.push([t, Math.min(t + 4, t1)]);
+    let railRun = null;
+    const flushRail = () => {
+      if (!railRun) return;
+      const [ra, rb] = railRun, len = rb - ra;
+      for (const side of [-1, 1]) {
+        const [cxp, czp] = P((ra + rb) / 2, side * (H + 0.25));
+        pushS(G, cxp, czp, 0, kind === 0 ? 0.25 : len / 2, kind === 0 ? len / 2 : 0.25);
+      }
+      railRun = null;
+    };
+    let medRun = null;
+    const flushMed = () => {
+      if (!medRun) return;
+      const [ma, mb] = medRun, [cxp, czp] = P((ma + mb) / 2, 0), len = mb - ma;
+      pushS(G, cxp, czp, 0, kind === 0 ? 0.6 : len / 2, kind === 0 ? len / 2 : 0.6);
+      medRun = null;
+    };
+    for (const [ta, tb] of steps) {
+      const [xa, za] = P(ta, 0), [xb, zb] = P(tb, 0), [xm, zm] = P((ta + tb) / 2, 0);
+      if (kind === 1 && roadD(xm, zm) < ROAD_EDGE + 0.4) continue; // the boulevard's own surface is here
+      const bm = eOn === 2 ? W.bridgeAt(xm, zm) : null;
+      const ya = streetY(xa, za), yb = streetY(xb, zb);
+      const pa = (a) => { const [x, z] = P(ta, a); return [x, ya, z]; }, pb = (a) => { const [x, z] = P(tb, a); return [x, yb, z]; };
+      const Q4 = (mat, a0, a1, colr, lift = 0, uv = null) => {
+        const v = [pa(a0), pb(a0), pb(a1), pa(a1)].map((p) => [p[0], p[1] + lift, p[2]]);
+        if (flip) quad(G, mat, v[0], v[3], v[2], v[1], [0, 1, 0], uv && [uv[0], uv[3], uv[2], uv[1]], colr);
+        else quad(G, mat, v[0], v[1], v[2], v[3], [0, 1, 0], uv, colr);
+      };
+      Q4('road2', -H, H, WHITE, 0, [[0, ta / 8], [0, tb / 8], [1, tb / 8], [1, ta / 8]]);
+      if (bm !== null) { // bridge deck: slab sides, rails, piers and lamps
+        for (const side of [-1, 1]) {
+          const a = side * (H + 0.4);
+          const s0 = pa(a), s1 = pb(a);
+          quad(G, 'trim', [s0[0], s0[1] - 0.9, s0[2]], [s1[0], s1[1] - 0.9, s1[2]], [s1[0], s1[1] + 0.05, s1[2]], [s0[0], s0[1] + 0.05, s0[2]], kind === 0 ? [side, 0, 0] : [0, 0, side], null, CONCRETE);
+          const [rx, rz] = P((ta + tb) / 2, side * (H + 0.25));
+          box(G, 'trim', rx, (ya + yb) / 2, rz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 0.3, 0.55, tb - ta + 0.02, KERB, null, { ao: false });
+          box(G, 'trim', rx, (ya + yb) / 2 + 0.95, rz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 0.12, 0.1, tb - ta + 0.02, RAILC, null, { ao: false });
+        }
+        // the underside
+        { const u0 = pa(-H - 0.4), u1 = pb(-H - 0.4), u2 = pb(H + 0.4), u3 = pa(H + 0.4);
+          const v = [u0, u1, u2, u3].map((p) => [p[0], p[1] - 0.9, p[2]]);
+          if (flip) quad(G, 'trim', v[0], v[3], v[2], v[1], [0, -1, 0], null, mul3(CONCRETE, 0.7)); else quad(G, 'trim', v[0], v[1], v[2], v[3], [0, -1, 0], null, mul3(CONCRETE, 0.7)); }
+        railRun = railRun ? [railRun[0], tb] : [ta, tb];
+        if (railRun[1] - railRun[0] >= 32) flushRail();
+        const tt = Math.round(ta + (kind === 0 ? z0 : x0));
+        if (((tt % 32) + 32) % 32 === 0) {
+          const [px, pz] = P(ta, 0), bed = W.baseH(px, pz);
+          if (bed < ya - 3) for (const a of [-H * 0.6, H * 0.6]) { const [qx, qz] = P(ta, a); box(G, 'trim', qx, bed - 1.5, qz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 1.4, ya - 0.9 - bed + 1.5, 2.2, CONCRETE, null, { ao: false }); }
+          const [lx, lz] = P(ta, (((tt / 32) & 1) ? 1 : -1) * (H + 0.25));
+          box(G, 'trim', lx, ya + 0.5, lz, 0, 0, 0, 0, 0.16, 6.6, 0.16, METAL, null, { ao: false });
+          box(G, 'neon', lx, ya + 0.5, lz, 0, 0, 6.6, 0, 0.5, 0.22, 0.5, LAMP, null, { ao: false });
+        }
+        continue;
+      }
+      flushRail();
+      const nearNode = ta < n0 + 3 || tb > CHUNK - n1 - 3;
+      if (nearNode) { flushMed(); continue; }
+      if (info.art) {
+        for (const e of [-H + 0.35, H - 0.35]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
+        for (const e of [-0.75, 0.75]) Q4('paint', e - 0.06, e + 0.06, YEL, 0.01);
+        if (((ta / 4) & 1) === 0) for (const e of [-3.9, 3.9]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
+        for (const e of [-7.2, 7.2]) Q4('paint', e - 0.06, e + 0.06, WHITE, 0.01);
+        // the raised, planted median
+        if (ta >= n0 + 8 && tb <= CHUNK - n1 - 8) {
+          const [mx, mz] = P((ta + tb) / 2, 0);
+          box(G, 'trim', mx, (ya + yb) / 2, mz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 1.2, 0.18, tb - ta + 0.02, KERB, null, { ao: false, topColor: LAWN2 });
+          medRun = medRun ? [medRun[0], tb] : [ta, tb];
+          if (medRun[1] - medRun[0] >= 32) flushMed();
+          if (budget.trees > 0 && ((Math.round(ta + (kind === 0 ? z0 : x0)) % 16) + 16) % 16 === 0) {
+            budget.trees--;
+            tpl(G, 'props', TEMP ? LT.street : CA ? LT.fanPalm : LT.royal, mx, (ya + yb) / 2 + 0.15, mz, rr() * 6, 0.8, 0.75 + rr() * 0.2, treeCols(rr()), rr());
+          }
+        } else flushMed();
+      } else if (info.lanes.length === 2) { // local-4: today's paint
+        for (const e of [-H + 0.35, H - 0.35]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
+        if (((ta / 4) & 1) === 0) for (const e of [-K.LANE * 2, K.LANE * 2]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
+        for (const e of [-0.14, 0.14]) Q4('paint', e - 0.06, e + 0.06, YEL, 0.01);
+      } else { // local-2: a yellow centre line, parking lanes with T-marks
+        Q4('paint', -0.07, 0.07, YEL, 0.01);
+        for (const e of [-3.3, 3.3]) Q4('paint', e - 0.06, e + 0.06, WHITE, 0.01);
+      }
+    }
+    flushRail(); flushMed();
+    return { info, n0, n1, x0, z0, P };
+  }
+
+  // the node at a chunk's SW corner: zebras, stop lines, signals or stop signs, street-name plates
+  function cityNode(G, rr, cx, cz) {
+    const X = cx * CHUNK, Z = cz * CHUNK;
+    const arms = [[0, 1, W.edgeOn(0, cx, cz)], [0, -1, W.edgeOn(0, cx, cz - 1)], [1, 0, W.edgeOn(1, cx, cz)], [-1, 0, W.edgeOn(1, cx - 1, cz)]].filter((a) => a[2]);
+    if (arms.length < 2 || roadD(X, Z) < 30 || W.bridgeAt(X, Z) !== null) return;
+    const ix = infoOf(0, cx, X, Z + 1), iz = infoOf(1, cz, X + 1, Z), hx = ix.street ? ix.half : K.GRID_HALF, hz = iz.street ? iz.half : K.GRID_HALF;
+    const y0 = streetY(X, Z);
+    for (const [ux, uz] of arms) {
+      const along = ux === 0, armH = along ? hx : hz, crossH = along ? hz : hx;
+      const c = crossH + 1.8, ccx = X + ux * c, ccz = Z + uz * c, y = y0 + 0.07;
+      for (let a = -armH + 0.6; a <= armH - 0.6; a += 0.9) {
+        if (along) quad(G, 'paint', [ccx + a - 0.22, y, ccz - 1.4], [ccx + a - 0.22, y, ccz + 1.4], [ccx + a + 0.22, y, ccz + 1.4], [ccx + a + 0.22, y, ccz - 1.4], [0, 1, 0], null, WHITE);
+        else quad(G, 'paint', [ccx - 1.4, y, ccz + a - 0.22], [ccx - 1.4, y, ccz + a + 0.22], [ccx + 1.4, y, ccz + a + 0.22], [ccx + 1.4, y, ccz + a - 0.22], [0, 1, 0], null, WHITE);
+      }
+      // stop line across the incoming (right-hand) lanes; right of the incoming heading = (-uz, ux)
+      const s = crossH + 3.4, rx = -uz, rz = ux, sx = X + ux * s, sz = Z + uz * s;
+      const a0 = 0.3, a1 = armH - 0.3;
+      const p = (a, o) => [sx + rx * a + ux * o, y, sz + rz * a + uz * o];
+      quad(G, 'paint', p(a0, -0.25), p(a1, -0.25), p(a1, 0.25), p(a0, 0.25), [0, 1, 0], null, WHITE);
+    }
+    const signal = ix.art || iz.art || (ix.lanes.length === 2 && iz.lanes.length === 2);
+    const px = X - (hx + 1.3), pz = Z - (hz + 1.3), py = hAt(px, pz);
+    const cellX = W.signCell(0, cx, X, Z), cellZ = W.signCell(1, cz, X, Z);
+    if (signal) {
+      box(G, 'trim', px, py, pz, 0, 0, 0, 0, 0.2, 5.6, 0.2, DARK, null, { ao: false });
+      const armLen = Math.min(9, (ix.art ? hz : hx) + 1);
+      box(G, 'trim', px, py, pz, 0, armLen / 2, 5.4, 0, armLen, 0.14, 0.14, DARK, null, { ao: false });
+      for (const [hx2, hz2] of [[armLen * 0.55, 0], [armLen - 0.3, 0], [0, 0.3]]) {
+        box(G, 'trim', px + hx2, py + 4.2, pz + hz2, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
+        for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', px + hx2, py + 4.2 + dy - 0.1, pz + hz2 + 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
+      }
+      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 3.4, 0, 1.6, 0.34, 1, cellX, 16);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.75, 0, 1.6, 0.34, 1, cellZ, 16);
+      pushS(G, px, pz, 0, 0.2, 0.2);
+    } else {
+      for (const [ux, uz] of arms) { // a stop sign on the right-hand corner of each arm
+        const along = ux === 0, armH = along ? hx : hz, crossH = along ? hz : hx, rx = -uz, rz = ux;
+        const sx = X + ux * (crossH + 2.2) + rx * (armH + 1.0), sz = Z + uz * (crossH + 2.2) + rz * (armH + 1.0), sy = hAt(sx, sz);
+        box(G, 'trim', sx, sy, sz, 0, 0, 0, 0, 0.08, 2.3, 0.08, METAL, null, { ao: false });
+        const rot = Math.atan2(ux, uz); // the plate faces traffic coming in along -u
+        box(G, 'trim', sx, sy, sz, rot, 0, 2.05, 0.06, 0.75, 0.75, 0.04, col('#c8201c'), null, { ao: false });
+        box(G, 'trim', sx, sy, sz, rot, 0, 2.3, 0.085, 0.5, 0.18, 0.01, WHITE, null, { ao: false });
+      }
+      box(G, 'trim', px, py, pz, 0, 0, 0, 0, 0.1, 3.4, 0.1, METAL, null, { ao: false });
+      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 2.9, 0, 1.6, 0.34, 1, cellX, 16);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.25, 0, 1.6, 0.34, 1, cellZ, 16);
+    }
+    for (let k = 0; k < 2; k++) { // manholes in the lanes
+      const [ux, uz] = arms[k], o = (ux === 0 ? hz : hx) + 8 + rr() * 20, mx = X + ux * o + uz * 1.8, mz = Z + uz * o - ux * 1.8;
+      tpl(G, 'trim', T.cyl, mx, streetY(mx, mz) + 0.02, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
+    }
+  }
+
+  // sidewalk furniture, bus shelters and parked cars along one owned edge
+  function edgeDressing(G, rr, kind, i, j, eOn, pe, dist, budget) {
+    const { info, n0, n1, P } = pe, H = info.half;
+    const lineK = kind ? j : i;
+    const okSide = (x, z) => !W.landmarkNear(x, z, 1) && W.waterD(x, z) > W.WET && !sandAt(x, z) && roadD(x, z) > ROAD_EDGE + SIDEWALK + 2 && W.bridgeAt(x, z) === null;
+    const STREET_TREE = cStreetTree(0.9);
+    for (const side of [-1, 1]) {
+      // trees and lamps at the kerb, every 16 m
+      for (let t = 8; t < CHUNK; t += 16) {
+        if (t < n0 + 7 || t > CHUNK - n1 - 7) continue;
+        const [x, z] = P(t, side * (H + 1.3));
+        if (!okSide(x, z) || W.rowHit(x, z, -1.5) && Math.abs(kind ? z - j * CHUNK : x - i * CHUNK) > H + 3) continue;
+        const y = hAt(x, z), k2 = ((t / 16) | 0) + (side > 0 ? 1 : 0) + lineK;
+        if (k2 % 2 === 0 && dist !== 'industrial') { if (budget.trees-- > 0) tpl(G, 'props', STREET_TREE, x, y - 0.1, z, rr() * 6, 0.85 + rr() * 0.2, 0.75 + rr() * 0.25, treeCols(rr()), rr()); }
+        else {
+          box(G, 'trim', x, y, z, 0, 0, 0, 0, 0.16, 6.5, 0.16, METAL, null, { ao: false });
+          box(G, 'neon', x, y, z, 0, 0, 6.5, 0, 0.5, 0.25, 0.5, LAMP, null, { ao: false });
+        }
+      }
+      // hydrants, bins, news boxes, benches, bike racks, meters, bollards
+      for (let t = 16; t < CHUNK - 4; t += 16) {
+        if (t < n0 + 9 || t > CHUNK - n1 - 9 || rr() < 0.35) continue;
+        const [x, z] = P(t, side * (H + 0.9));
+        if (!okSide(x, z)) continue;
+        const y = hAt(x, z), rot = kind === 0 ? 0 : Math.PI / 2, k = rr();
+        const nx = kind === 0 ? -side : 0, nz = kind === 0 ? 0 : -side; // facing the street
+        if (k < 0.2) { tpl(G, 'trim', T.cyl, x, y, z, 0, 0.32, 0.62, [TEMP ? col('#c8a020') : col('#c0392b'), C0, C0]); }
+        else if (k < 0.38) tpl(G, 'trim', T.cyl, x, y, z, 0, 0.5, 0.95, [col(NY ? '#2f5a3a' : '#3a3d42'), C0, C0]);
+        else if (k < 0.52) for (let q = 0; q < 2; q++) box(G, 'trim', x - nz * q * 0.55, y, z + nx * q * 0.55, rot, 0, 0, 0, 0.45, 1.05, 0.42, pickOf(rr, [col('#c0392b'), col('#1f5fa8'), col('#f2c12e'), WHITE]), null, { ao: false });
+        else if (k < 0.66 && (dist === 'core' || dist === 'mid') && info.parking) { for (let q = 0; q < 3; q++) { const o = (q - 1) * 6.2; box(G, 'trim', x + (kind ? o : 0), y, z + (kind ? 0 : o), 0, 0, 0, 0, 0.1, 1.2, 0.1, DARK, null, { ao: false }); } }
+        else if (k < 0.8) {
+          box(G, 'trim', x, y + 0.42, z, rot, 0, 0, 0, 0.5, 0.06, 1.8, col('#6a4a32'), null, { ao: false });
+          box(G, 'trim', x, y + 0.5, z, rot, (kind === 0 ? side : side) * 0.22, 0, 0, 0.06, 0.45, 1.8, col('#6a4a32'), null, { ao: false });
+        } else if (dist === 'core') for (let q = 0; q < 3; q++) box(G, 'trim', x - nz * (q - 1) * 1.6, y, z + nx * (q - 1) * 1.6, 0, 0, 0, 0, 0.3, 0.9, 0.3, CONCRETE, null, { ao: false });
+        else for (let q = 0; q < 3; q++) box(G, 'trim', x - nz * (q - 1) * 0.7, y, z + nx * (q - 1) * 0.7, rot, 0, 0, 0, 0.06, 0.8, 0.6, METAL, null, { ao: false });
+      }
+      // a bus shelter on every third arterial block
+      if (info.art && side > 0 && W.hash2(i, j, kind + 9) < 0.34) {
+        const [x, z] = P(32, side * (H + 1.6));
+        if (okSide(x, z)) {
+          const y = hAt(x, z), rot = kind === 0 ? 0 : Math.PI / 2, s2 = kind === 0 ? side : -side;
+          box(G, 'trim', x, y, z, rot, 0, 2.5, 0, 1.6, 0.1, 3.6, METAL, null, { ao: false });
+          box(G, 'rail', x, y, z, rot, s2 * 0.75, 0.1, 0, 0.04, 2.3, 3.4, WHITE, null, { ao: false });
+          for (const zz of [-1.7, 1.7]) box(G, 'trim', x, y, z, rot, s2 * 0.75, 0, zz, 0.08, 2.5, 0.08, METAL, null, { ao: false });
+          box(G, 'trim', x, y, z, rot, s2 * 0.5, 0.42, 0, 0.35, 0.06, 2.6, METAL, null, { ao: false });
+          box(G, 'neon', x, y, z, rot, -s2 * 0.6, 2.3, 2.0, 0.05, 0.5, 0.5, col('#2a6ad8'), null, { ao: false });
+          pushS(G, x, z, rot, 0.8, 1.8);
+        }
+      }
+      // parked cars in the parking lane
+      if (!info.parking || eOn !== 1) continue;
+      const fill = info.art ? 0.5 : dist === 'core' ? 0.4 : dist === 'mid' ? 0.7 : dist === 'industrial' ? 0.35 : 0.55;
+      for (let t = n0 + 12; t + 3.1 < CHUNK - n1 - 12; t += 6.2) {
+        if (budget.pcars <= 0) return;
+        if (rr() > fill) continue;
+        const tc = t + 3.1, [x, z] = P(tc, side * (info.parking + (info.art ? 0 : 0.2)));
+        if (!okSide(x, z)) continue;
+        // drive on the right: on an x-line +x side faces +z; on a z-line -z side faces +x
+        const rot = kind === 0 ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side < 0 ? 0 : Math.PI);
+        const y = streetY(x, z) - 0.02;
+        tpl(G, 'trim', T.pcar, x, y, z, rot, 1, 1, [pickOf(rr, PCAR), col('#1c2228'), col('#141414')]);
+        pushS(G, x, z, rot, 2.2, 0.95);
+        budget.pcars--;
+      }
+    }
+  }
+
+  // lots for one lattice cell (SX x SZ), deterministic; every chunk that overlaps the cell recomputes it
+  const RECIPE = {
+    core: { kinds: TEMP ? [['tower', 0.55], ['classic', 0.3], ['shop', 0.15]] : [['tower', 0.55], ['condo', 0.3], ['shop', 0.15]], w: [16, 34], d: [13, 34], gap: 0.2 },
+    mid: { kinds: [['shop', 0.35], ['condo', 0.3], [TEMP ? 'classic' : 'deco', 0.2], ['brown', 0.15]], w: [10, 24], d: [14, 22], gap: 0.3 },
+    resid: { kinds: CA || MIA ? [['house', 0.8], ['condo', 0.2]] : NY ? [['brown', 0.85], ['classic', 0.15]] : [['house', 0.8], ['brown', 0.2]], w: [8.3, 14], d: [11, 16], gap: 4 },
+    industrial: { kinds: [['warehouse', 0.6], ['shop', 0.2], ['yard', 0.2]], w: [30, 52], d: [25, 40], gap: 4 },
+    beach: { kinds: MIA ? [['deco', 0.6], ['condo', 0.4]] : [['shop', 0.4], ['house', 0.4], ['deco', 0.2]], w: [14, 22], d: [14, 20], gap: 0.3 },
+  };
+  const pickKind = (r, kinds) => { let q = r(); for (const [k, p] of kinds) { if ((q -= p) < 0) return k; } return kinds[0][0]; };
+  const cellCache = new Map();
+  function cellLots(bi, bj, sx = W.GRID.SX) {
+    const ck = (bi * 131072 + bj) * 2 + (sx === W.GRID.SX ? 0 : 1);
+    if (cellCache.has(ck)) return cellCache.get(ck);
+    const out = cellLotsRaw(bi, bj, sx);
+    if (cellCache.size > 400) cellCache.clear();
+    cellCache.set(ck, out);
+    return out;
+  }
+  function cellLotsRaw(bi, bj, SXc) {
+    const SZc = W.GRID.SZ, x0 = bi * SXc, x1 = x0 + SXc, z0 = bj * SZc, z1 = z0 + SZc;
+    const xc = (x0 + x1) / 2, zc = (z0 + z1) / 2, out = [];
+    let dist = W.districtAt2(xc, zc);
+    if (dist === 'water' || (dist === 'park' && SXc > SZc)) { // a cell on the shore (or a wide cell half in a park): zone it by its built part
+      for (const f of [0.25, 0.75, 0.1, 0.9]) { const d2 = SXc > SZc ? W.districtAt2(x0 + SXc * f, zc) : W.districtAt2(xc, z0 + SZc * f); if (d2 !== 'water' && d2 !== 'park') { dist = d2; break; } }
+    }
+    if (dist === 'water' || dist === 'hills' || dist === 'rural') return out;
+    if (dist === 'park') return out;
+    const flav = W.flavourAt(xc, zc);
+    const r = mulberry32((Math.imul(bi, 73856093) ^ Math.imul(bj, 19349663) ^ seed ^ 0x1077) >>> 0);
+    const nI = SXc / CHUNK, iW = x0 / CHUNK, iE = x1 / CHUNK;
+    const anyZ = (j) => { for (let k = 0; k < nI; k++) if (W.edgeOn(1, iW + k, j)) return true; return false; };
+    const on = { W: W.edgeOn(0, iW, bj) > 0, E: W.edgeOn(0, iE, bj) > 0, S: anyZ(bj), N: anyZ(bj + 1) };
+    const rowX = (i) => infoOf(0, i, i * CHUNK, zc).half + 2.6, rowZ = (j) => infoOf(1, j, xc, j * CHUNK).half + 2.6;
+    const ax0 = x0 + (on.W ? rowX(iW) + 0.8 : 1.5), ax1 = x1 - (on.E ? rowX(iE) + 0.8 : 1.5), az0 = z0 + (on.S ? rowZ(bj) + 0.8 : 1.5), az1 = z1 - (on.N ? rowZ(bj + 1) + 0.8 : 1.5);
+    if (ax1 - ax0 < 16 || az1 - az0 < 16) return out;
+    const sk = W.skyline(xc, zc);
+    const hTall = lerp(0.35, NY ? 1.6 : CHI ? 1.35 : 1.05, sk);
+    if (dist === 'beach' && !MIA && !CA) dist = 'resid';
+    const rec = RECIPE[dist] || RECIPE.resid;
+    const push = (x, z, rot, w, d, kind, front, hm) => out.push({ x, z, rot, w, d, kind, front, hm, seed: (r() * 1e9) | 0, dist, flav });
+    if (SXc === CHUNK) { // special uses take the whole cell: a plaza, a parking lot, a gas station
+      const roll = r(), art = (on.W && infoOf(0, iW, x0, zc).art) || (on.E && infoOf(0, iE, x1, zc).art) || (on.S && infoOf(1, bj, xc, z0).art) || (on.N && infoOf(1, bj + 1, xc, z1).art);
+      const sp = dist === 'core' && roll < 0.08 ? 'plaza' : (dist === 'mid' || dist === 'industrial') && roll < 0.1 ? 'parking' : dist === 'mid' && art && roll < 0.15 ? 'gas' : null;
+      if (sp) { push((ax0 + ax1) / 2, (az0 + az1) / 2, 0, az1 - az0, ax1 - ax0, sp, on.W ? -1 : 1, 1); return out; }
+    }
+    if (dist === 'core') { // towers: whole cell, split in two, or four corner buildings (NY: per 64 m slice)
+      const slices = NY ? [0, 1, 2, 3].map((k) => [Math.max(ax0, x0 + 64 * k + (k ? 0.75 : 0)), Math.min(ax1, x0 + 64 * (k + 1) - (k < 3 ? 0.75 : 0))]) : [[ax0, ax1]];
+      for (const [sx0, sx1] of slices) {
+        if (sx1 - sx0 < 15) continue;
+        const W2 = sx1 - sx0, D2 = az1 - az0, cxm = (sx0 + sx1) / 2, czm = (az0 + az1) / 2, q = r();
+        if (NY && q < 0.05 && W2 > 30 && D2 > 30) push(cxm, czm, 0, D2, W2, 'plaza', 1, 1); // a Midtown pocket plaza
+        else if (q < 0.3 && W2 > 30 && D2 > 30) push(cxm, czm, 0, D2 - 6.5, W2 - 6.5, TEMP && r() < 0.4 ? 'classic' : 'tower', on.E && !on.W ? 1 : -1, hTall);
+        else if (q < 0.65 && W2 > 30) {
+          const half = W2 / 2, k2 = pickKind(r, rec.kinds);
+          push(sx0 + half / 2, czm, 0, D2 - 6.5, half - 6.7, 'tower', -1, hTall);
+          const s2 = k2 === 'tower' ? 5.5 : 0;
+          push(sx1 - half / 2, czm, 0, D2 - 1 - s2, half - 1.2 - s2, k2, 1, hTall);
+        } else {
+          const hw = W2 / 2, hd = D2 / 2;
+          for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+            const kk = pickKind(r, rec.kinds), shrink = kk === 'tower' ? 5.5 : 0;
+            push(sx0 + hw * (a + 0.5), az0 + hd * (b + 0.5), 0, hd - 0.6 - shrink, hw - 0.6 - shrink, kk, a ? 1 : -1, hTall);
+          }
+        }
+      }
+      return out;
+    }
+    // perimeter layout: rows of lots facing each street side
+    const lenX = ax1 - ax0, lenZ = az1 - az0;
+    const primaryZ = lenX >= lenZ; // S/N sides are the long ones
+    const depthMax = (primaryZ ? lenZ : lenX) / 2 - 0.5;
+    const dLot = () => Math.min(lerp(rec.d[0], rec.d[1], r()), depthMax);
+    const sides = primaryZ ? ['S', 'N', 'W', 'E'] : ['W', 'E', 'S', 'N'];
+    const usedDepth = { S: 0, N: 0, W: 0, E: 0 };
+    for (const sd of sides) {
+      if (!on[sd]) continue;
+      const alongX = sd === 'S' || sd === 'N';
+      let a0 = alongX ? ax0 : az0, a1 = alongX ? ax1 : az1;
+      const isPrimary = sides.indexOf(sd) < 2;
+      if (!isPrimary) { // between the primary rows
+        if (alongX) { a0 += usedDepth.W ? usedDepth.W + 1 : 0; a1 -= usedDepth.E ? usedDepth.E + 1 : 0; }
+        else { a0 += usedDepth.S ? usedDepth.S + 1 : 0; a1 -= usedDepth.N ? usedDepth.N + 1 : 0; }
+      }
+      const d = dLot();
+      let t = a0;
+      while (t < a1 - rec.w[0] * 0.8) {
+        let w = Math.min(lerp(rec.w[0], rec.w[1], r()), a1 - t);
+        if (a1 - (t + w) < rec.w[0] * 0.8) w = a1 - t; // the last lot takes the leftover
+        if (w > 56) w = 40;
+        let kind = pickKind(r, rec.kinds);
+        if (flav === 'havana' && (kind === 'condo' || kind === 'classic' || kind === 'brown')) kind = r() < 0.5 ? 'shop' : 'deco';
+        if (flav === 'bungalow' && kind === 'brown' && r() < 0.5) kind = 'house';
+        if (flav === 'loft' && (kind === 'condo' || kind === 'deco' || kind === 'tower')) kind = 'classic';
+        const hm = kind === 'house' || kind === 'brown' || kind === 'shop' ? 1 : flav === 'loft' ? 0.45 : dist === 'mid' ? Math.min(0.7, hTall) : hTall;
+        const tc = t + w / 2;
+        if (alongX) { const zz = sd === 'S' ? az0 + d / 2 : az1 - d / 2; push(tc, zz, -Math.PI / 2, w - rec.gap, d, kind, sd === 'S' ? -1 : 1, hm); }
+        else { const xx = sd === 'W' ? ax0 + d / 2 : ax1 - d / 2; push(xx, tc, 0, w - rec.gap, d, kind, sd === 'W' ? -1 : 1, hm); }
+        t += w;
+      }
+      usedDepth[sd] = d;
+    }
+    return out;
+  }
+
+  // plaza with a fountain, a striped parking lot, a gas station (design-2 §3.7)
+  function special(G, r, L, y0) {
+    const { x, z, w, d } = L;
+    let y = y0; // sit on the highest point of the lot, on a plinth down to the lowest
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) y = Math.max(y, W.baseH(x + a * d * 0.45, z + b * w * 0.45));
+    y += 0.02;
+    const plinth = (c) => box(G, 'trim', x, y, z, 0, 0, y0 - y - 0.3, 0, d, y - y0 + 0.36, w, c, null, { ao: false }), B = (name, lx, ly, lz, sx, sy, sz, c, o) => box(G, name, x, y, z, 0, lx, ly, lz, sx, sy, sz, c, null, Object.assign({ ao: false }, o || {}));
+    if (L.kind === 'plaza') {
+      plinth(mix3(PLAZA, WALK, 0.3));
+      tpl(G, 'trim', T.cyl, x, y + 0.08, z, 0, 4, 0.6, [CONCRETE, C0, C0]);
+      tpl(G, 'pool', T.cyl, x, y + 0.1, z, 0, 3.6, 0.55, [WHITE, C0, C0]);
+      tpl(G, 'trim', T.cyl8, x, y + 0.6, z, 0, 0.5, 1.4, [CONCRETE, C0, C0]);
+      tpl(G, 'pool', T.cyl8, x, y + 2.0, z, 0, 0.9, 0.5, [WHITE, C0, C0]);
+      pushS(G, x, z, 0, 4, 4);
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        tpl(G, 'props', cStreetTree(r()), x + a * d * 0.32, y + 0.08, z + b * w * 0.32, r() * 6, 0.85, 0.8, treeCols(r()), r());
+        B('trim', a * d * 0.32, 0.08, b * w * 0.32, 2.2, 0.5, 2.2, mix3(CONCRETE, TERRA, 0.3));
+        B('trim', a * 8, 0.5, b * 1.0 * 6.5, 1.8, 0.06, 0.5, col('#6a4a32')); // benches
+      }
+      building(G, r, x + d * 0.3, y, z - w * 0.3, 0, 6, 6, 'shop', 1, 1, false); // a kiosk
+      return;
+    }
+    if (L.kind === 'parking') {
+      plinth(mix3(ASPHALT, CONCRETE, 0.15));
+      const rows = Math.max(1, Math.floor((d - 8) / 13));
+      for (let k = 0; k < rows; k++) {
+        const rx = -d / 2 + 6.5 + k * 13 + 3;
+        for (let t = -w / 2 + 2.5; t < w / 2 - 2.5; t += 2.7) {
+          B('paint', rx, 0.07, t, 5.4, 0.01, 0.1, WHITE);
+          if (r() < 0.6 && t + 2.7 < w / 2 - 2.5) {
+            const cz = z + t + 1.35, cx2 = x + rx;
+            tpl(G, 'trim', T.pcar, cx2, y + 0.06, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, 1, 1, [pickOf(r, PCAR), col('#1c2228'), col('#141414')]);
+            pushS(G, cx2, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, 2.2, 0.95);
+          }
+        }
+        if (k % 2 === 0) { B('trim', rx, 0, 0, 0.2, 7.5, 0.2, METAL); B('neon', rx, 7.5, 0, 0.6, 0.2, 0.6, LAMP); }
+      }
+      for (const a of [-1, 1]) { tpl(G, 'props', T.hedge, x + a * (d / 2 - 0.5), y, z, 0, 1, 1, [C0, col(0x46703a), C0], 0.5, w - 2); }
+      building(G, r, x - d / 2 + 5, y, z + w / 2 - 5, 0, 7, 6, 'shop', -1, 1, false); // the pay booth / corner store
+      return;
+    }
+    // gas station: canopy on four pillars over two pump islands, a shop at the back, a price sign
+    const f = L.front, cy = 5.2;
+    plinth(mix3(CONCRETE, ASPHALT, 0.3));
+    B('trim', f * d * 0.12, cy, 0, 10, 0.9, 18, WHITE);
+    B('neon', f * d * 0.12, cy + 0.3, 0, 10.1, 0.3, 18.1, pickOf(r, [col('#d8382a'), col('#2a6ad8'), col('#2a9d4a'), col('#f2b705')]));
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      B('trim', f * d * 0.12 + a * 3.6, 0, b * 7, 0.4, cy, 0.4, METAL);
+      pushS(G, x + f * d * 0.12 + a * 3.6, z + b * 7, 0, 0.3, 0.3);
+    }
+    for (const b of [-3.5, 3.5]) {
+      B('trim', f * d * 0.12, 0, b, 1.2, 0.2, 6, CONCRETE);
+      for (const t of [-1.6, 1.6]) B('trim', f * d * 0.12, 0.2, b + t, 0.6, 1.6, 0.8, pickOf(r, [col('#d8382a'), WHITE]));
+      pushS(G, x + f * d * 0.12, z + b, 0, 0.7, 3.1);
+    }
+    building(G, r, x - f * (d / 2 - 6.5), y, z, 0, Math.min(14, w - 4), 10, 'shop', f, 1, true);
+    B('trim', f * (d / 2 - 1.5), 0, w / 2 - 2, 0.3, 6, 0.3, DARK);
+    B('trim', f * (d / 2 - 1.5), 4.5, w / 2 - 2, 0.4, 2.4, 2.2, WHITE);
+    atlasQuad(G, 'sign', x + f * (d / 2 - 1.28), y, z + w / 2 - 2, 0, 0, 5.1, 0, 2.0, 1.0, f, (r() * 16) | 0, 4);
+  }
+
+  function lotOK(L) {
+    const tower = L.kind === 'tower', g = tower ? 2.6 : 0;
+    const cs = Math.cos(L.rot), sn = Math.sin(L.rot), hd = L.d / 2 + g, hw = L.w / 2 + g;
+    let hMin = Infinity, hMax = -Infinity;
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) {
+      const lx = a * hd, lz = b * hw, x = L.x + lx * cs + lz * sn, z = L.z - lx * sn + lz * cs;
+      if (W.rowHit(x, z, 0.3) || W.waterD(x, z) < W.WET || sandAt(x, z) || W.landmarkNear(x, z, 4)) return false;
+      if (roadD(x, z) < 46) return false;
+      const h = W.baseH(x, z); if (h < 0.9) return false;
+      if (h < hMin) hMin = h; if (h > hMax) hMax = h;
+    }
+    return hMax - hMin <= 3 ? hMin : false;
+  }
+
+  // a big park: lawn, trees, a continuous winding path, benches and lamps, a wall where it meets a street
+  function parkChunk(G, rr, cx, cz, ox, oz, big, sample) {
+    const C = (a, b) => mix3(col(a), col(b), rr());
+    const ok = (lx, lz) => { const x = ox + lx, z = oz + lz; return !W.rowHit(x, z, 1.5) && W.waterD(x, z) > 2 && !W.landmarkNear(x, z, 2) && roadD(x, z) > 26; };
+    const pathZ = (lx) => 32 + 9 * Math.sin((lx / 64) * Math.PI * 2 + cz * 1.7) * Math.sin((lx / 64) * Math.PI);
+    const pathX = (lz) => 32 + 9 * Math.sin((lz / 64) * Math.PI * 2 + cx * 1.3) * Math.sin((lz / 64) * Math.PI);
+    const onPath = (lx, lz) => Math.abs(lz - pathZ(lx)) < 3 || Math.abs(lx - pathX(lz)) < 3;
+    if (big) for (let s = 0; s < 64; s += 4) { // the two paths, joined at the chunk-edge midpoints so they run on through the park
+      for (const ax of [0, 1]) {
+        const la = ax ? [pathX(s), s] : [s, pathZ(s)], lb = ax ? [pathX(s + 4), s + 4] : [s + 4, pathZ(s + 4)];
+        if (!ok(la[0], la[1]) || !ok(lb[0], lb[1])) continue;
+        const dx = lb[0] - la[0], dz = lb[1] - la[1], l = Math.hypot(dx, dz), nx = -dz / l * 1.3, nz = dx / l * 1.3;
+        const ya = hBuf[sample(la[0], la[1])] + 0.04, yb = hBuf[sample(lb[0], lb[1])] + 0.04;
+        quad(G, 'sidewalk', [ox + la[0] - nx, ya, oz + la[1] - nz], [ox + lb[0] - nx, yb, oz + lb[1] - nz], [ox + lb[0] + nx, yb, oz + lb[1] + nz], [ox + la[0] + nx, ya, oz + la[1] + nz], [0, 1, 0], [[0, s / 2], [0, s / 2 + 2], [1.7, s / 2 + 2], [1.7, s / 2]], WHITE);
+      }
+    }
+    const n = big ? 16 : 10;
+    for (let t = 0; t < n; t++) {
+      const lx = 4 + rr() * 56, lz = 4 + rr() * 56;
+      if (!ok(lx, lz) || (big && onPath(lx, lz))) continue;
+      const b = sample(lx, lz), x = ox + lx, z = oz + lz, k = rr();
+      if (k < 0.2 && !TEMP) tpl(G, 'props', LT.banyan, x, hBuf[b] - 0.2, z, rr() * 6, 0.8 + rr() * 0.3, 0.8 + rr() * 0.3, [col(0x6a5a4a), C(0x3a6a3a, 0x4a7a40), C0], rr());
+      else if (k < 0.8) tpl(G, 'props', cParkTree(rr()), x, hBuf[b] - 0.1, z, rr() * 6, 0.9 + rr() * 0.25, 0.85 + rr() * 0.3, treeCols(rr()), rr());
+      else tpl(G, 'props', T.hedge, x, hBuf[b], z, rr() * 6, 2.4 + rr() * 2, 1, [C0, C(0x3f6a35, 0x4f7a3a), C0], rr(), 0.9 + rr() * 0.4);
+    }
+    if (big) {
+      for (const [lx, lz, rot] of [[12, pathZ(12) + 2.6, 0], [44, pathZ(44) - 2.6, Math.PI], [pathX(24) + 2.6, 24, Math.PI / 2]]) { // benches
+        if (!ok(lx, lz)) continue;
+        const y = hBuf[sample(lx, lz)];
+        box(G, 'trim', ox + lx, y + 0.42, oz + lz, rot, 0, 0, 0, 1.8, 0.06, 0.5, col('#6a4a32'), null, { ao: false });
+        box(G, 'trim', ox + lx, y, oz + lz, rot, 0, 0, 0, 1.7, 0.42, 0.4, DARK, null, { ao: false });
+      }
+      for (const lx of [2, 34]) { // lamps along the path
+        const lz = pathZ(lx) + 2.2; if (!ok(lx, lz)) continue;
+        const y = hBuf[sample(lx, lz)];
+        box(G, 'trim', ox + lx, y, oz + lz, 0, 0, 0, 0, 0.14, 4.2, 0.14, DARK, null, { ao: false });
+        box(G, 'neon', ox + lx, y, oz + lz, 0, 0, 4.2, 0, 0.4, 0.3, 0.4, LAMP, null, { ao: false });
+      }
+      // a low wall (TEMP stone) or hedge where the park meets a street, with gaps where the paths come out
+      const WALLC = TEMP ? col('#a89a84') : col('#4f7a3a');
+      for (const [e, on] of [['W', W.edgeOn(0, cx, cz)], ['E', W.edgeOn(0, cx + 1, cz)], ['S', W.edgeOn(1, cx, cz)], ['N', W.edgeOn(1, cx, cz + 1)]]) {
+        if (!on) continue;
+        const kind = e === 'W' || e === 'E' ? 0 : 1, idx = e === 'W' ? cx : e === 'E' ? cx + 1 : e === 'S' ? cz : cz + 1;
+        const H = infoOf(kind, idx, ox + 32, oz + 32).half + 2.8, sgn = e === 'W' || e === 'S' ? 1 : -1;
+        for (const [a, b] of [[H + 1, 27], [37, 64 - H - 1]]) {
+          if (b - a < 2) continue;
+          const m = (a + b) / 2, lx = kind === 0 ? (e === 'W' ? H : 64 - H) : m, lz = kind === 0 ? m : (e === 'S' ? H : 64 - H);
+          if (!ok(lx, lz) && W.rowHit(ox + lx, oz + lz, -0.5)) continue;
+          const y = hBuf[sample(lx, lz)];
+          box(G, 'trim', ox + lx, y - 0.2, oz + lz, 0, 0, 0, 0, kind === 0 ? 0.6 : b - a, 1.1, kind === 0 ? b - a : 0.6, WALLC, null, { ao: false });
+          pushS(G, ox + lx, oz + lz, 0, kind === 0 ? 0.3 : (b - a) / 2, kind === 0 ? (b - a) / 2 : 0.3);
+          void sgn;
+        }
+      }
+    } else if (rr() < 0.6) { // pocket park: cross paths and a playground
+      for (const ax of [0, 1]) {
+        const y = hBuf[sample(32, 32)] + 0.03;
+        box(G, 'sidewalk', ox + 32, y, oz + 32, ax ? Math.PI / 2 : 0, 0, 0, 0, 2.4, 0.04, 40, WHITE, null, { ao: false });
+      }
+      const y = hBuf[sample(22, 22)];
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(G, 'trim', ox + 22 + a * 1.6, y, oz + 22 + b * 0.9, 0, 0, 0, 0, 0.1, 2.4, 0.1, col('#d8382a'), null, { ao: false });
+      box(G, 'trim', ox + 22, y + 2.4, oz + 22, 0, 0, 0, 0, 3.4, 0.12, 0.12, col('#d8382a'), null, { ao: false });
+      box(G, 'trim', ox + 25.5, y, oz + 22, 0.0, 0, 0, 0, 3.0, 0.2, 0.8, col('#f2c12e'), null, { ao: false });
+      pushS(G, ox + 22, oz + 22, 0, 1.7, 1.0);
+    }
+  }
+
+  // terrain colour inside the city box: streets, sidewalks and the ground by district (5x5 sub-grid)
+  function cityGroundFn(cx, cz) {
+    const ox = cx * CHUNK, oz = cz * CHUNK, E = W.chunkStreets(cx, cz).filter((e) => !e.bridge), D = [];
+    for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) D.push(W.districtAt2(ox + a * 16, oz + b * 16));
+    const park = W.parkAt(cx, cz);
+    return (x, z, h, d, ny) => {
+      const v = 0.5 + 0.5 * noise(x / 30, z / 30);
+      const wd = W.waterD(x, z);
+      if (wd < 6 && wd > -1e8 && h > WATER - 0.2) return [mix3(CONCRETE, MUD, 0.25), S.NONE]; // a seawall / channel bank
+      if (h < WATER - 0.2) return [mix3(UNDER, MUD, clamp(h + 3, 0, 1) * 0.5), S.NONE];
+      if (h < 0.7) return [WETSAND, S.NONE];
+      let best = 1e9, bh = 0;
+      for (let k = 0; k < E.length; k++) {
+        const e = E[k];
+        const dd = e.kind === 0 ? (z < e.z0 - e.half - 3 || z > e.z1 + e.half + 3 ? 1e9 : Math.abs(x - e.x0)) : (x < e.x0 - e.half - 3 || x > e.x1 + e.half + 3 ? 1e9 : Math.abs(z - e.z0));
+        if (dd - e.half < best - bh) { best = dd; bh = e.half; }
+      }
+      if (best < bh + 0.4) return [ASPHALT, S.NONE];
+      if (best < bh + 2.6) return [mix3(WALK, PLAZA, v * 0.3), S.NONE];
+      const dist = D[clamp(Math.floor((z - oz) / 16), 0, 4) * 5 + clamp(Math.floor((x - ox) / 16), 0, 4)];
+      if (d < FLAT + 3) return [mix3(LAWN, PLAZA, sstep(FLAT + 3, FLAT + 1.5, d)), S.GROUND];
+      if (dist === 'beach' && sandAt(x, z)) return NY ? [mix3(WALK, PLAZA, v), S.NONE] : [mix3(SAND, WETSAND, sstep(1.2, 0.8, h) * 0.6), S.NONE];
+      if (park === 2 || dist === 'park' || park === 1) return [mix3(LAWN, LAWN2, v), S.GROUND];
+      if (dist === 'hills') return caGround(x, z, h, ny, d);
+      if (dist === 'core') return [mix3(PLAZA, WALK, v * 0.4), S.NONE];
+      if (dist === 'industrial') return [mix3(mix3(CONCRETE, ASPHALT, 0.35), MUD, v * 0.25), S.NONE];
+      if (dist === 'mid') return [mix3(mix3(LAWN, LAWN2, v), PLAZA, 0.55), S.GROUND];
+      return [mix3(LAWN, LAWN2, v), S.GROUND];
+    };
+  }
+
+  function cityChunk(G, rr, cx, cz, ox, oz, st, sample) {
+    const zc = oz + CHUNK / 2, xc = ox + CHUNK / 2, dist = W.districtAt2(xc, zc);
+    shoreDressing(G, rr, ox, oz, sample, dist === 'beach');
+    if (dist === 'hills') { caPlants(G, rr, ox, oz, st, sample, 36); }
+    const budget = { trees: 9, pcars: 14 };
+    // streets this chunk owns: its W edge (x-line cx) and S edge (z-line cz)
+    for (const kind of [0, 1]) {
+      const e = W.edgeOn(kind, cx, cz);
+      if (!e) continue;
+      const pe = paveEdge(G, rr, kind, cx, cz, e, budget);
+      const dd = W.districtAt2(kind === 0 ? ox : xc, kind === 0 ? zc : oz);
+      edgeDressing(G, rr, kind, cx, cz, e, pe, dd, budget);
+    }
+    cityNode(G, rr, cx, cz);
+    if (dist === 'water' || dist === 'hills') return;
+    const pk = W.parkAt(cx, cz);
+    if (pk) { parkChunk(G, rr, cx, cz, ox, oz, pk === 2, sample); return; }
+    if (dist === 'park') { parkChunk(G, rr, cx, cz, ox, oz, false, sample); return; }
+    // lots of the cell this chunk lies in, whose centre is in this chunk
+    let sx = W.GRID.SX, bi = Math.floor(ox / sx);
+    const bj = Math.floor(oz / W.GRID.SZ);
+    // a wide (NY) cell that straddles the edge of the box has legacy streets every 64 m in its outer part: lay it out per chunk
+    if (sx !== CHUNK && (!W.inBox(bi * sx + 1, oz + 32) || !W.inBox(bi * sx + sx - 1, oz + 32))) { sx = CHUNK; bi = cx; }
+    const lots = cellLots(bi, bj, sx);
+    for (const L of lots) {
+      if (L.x < ox || L.x >= ox + CHUNK || L.z < oz || L.z >= oz + CHUNK) continue;
+      const y = lotOK(L);
+      if (y === false) continue;
+      const r = mulberry32(L.seed);
+      if (L.kind === 'plaza' || L.kind === 'parking' || L.kind === 'gas') { special(G, r, L, y); continue; }
+      if (L.kind === 'yard') { // a fenced yard with trailers
+        box(G, 'trim', L.x, y, L.z, L.rot, 0, 0, 0, L.d, 0.05, L.w, mix3(CONCRETE, ASPHALT, 0.5), null, { ao: false });
+        for (let k = 0; k < 3; k++) {
+          const lz = (k - 1) * Math.min(4, L.w / 4), cs = Math.cos(L.rot), sn = Math.sin(L.rot), X = L.x + lz * sn, Z = L.z + lz * cs;
+          box(G, 'trim', X, y, Z, L.rot, 0, 0.3, 0, Math.min(12, L.d - 2), 2.6, 2.5, pickOf(r, [col('#c0392b'), col('#1f5fa8'), WHITE, col('#2a8a4a')]), null, { ao: false });
+          pushS(G, X, Z, L.rot, Math.min(12, L.d - 2) / 2, 1.25);
+        }
+        { // the yard office at the street end
+          const cs = Math.cos(L.rot), sn = Math.sin(L.rot), lz = L.w / 2 - 6, X = L.x + lz * sn, Z = L.z + lz * cs;
+          building(G, r, X, y, Z, L.rot, 9, Math.min(10, L.d - 2), 'shop', L.front, 1, false);
+        }
+        continue;
+      }
+      const kind = L.kind === 'warehouse' ? 'warehouse' : L.kind;
+      let w = L.w, d = L.d, bx = L.x, bz = L.z;
+      if (kind === 'house') { // a front yard toward the street; the pool goes behind
+        const dd = Math.max(8, d - 8), cs = Math.cos(L.rot), sn = Math.sin(L.rot), off = L.front * (d / 2 - dd / 2 - 2);
+        bx = L.x + off * cs; bz = L.z - off * sn; d = dd; w = Math.max(7, w - 3);
+      }
+      building(G, r, bx, y, bz, L.rot, w, d, kind, L.front, L.hm, true);
+      if (kind === 'house' && budget.trees-- > 0) {
+        const cs = Math.cos(L.rot), sn = Math.sin(L.rot), lx = L.front * (L.d / 2 - 1.5), lz = w * 0.4;
+        tpl(G, 'props', cStreetTree(r()), L.x + lx * cs + lz * sn, y, L.z - lx * sn + lz * cs, r() * 6, 0.8, 0.7 + r() * 0.3, treeCols(r()), r());
+      }
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Road segments: the road, sidewalks, the corridor's buildings and street furniture
   // ---------------------------------------------------------------------------
   function lotsForBlock(m, side) {
-    W.ensureRoadIndex(Math.ceil(((m + 1) * BLOCK) / STEP) + 4); // layouts must not depend on how much road exists yet
-    const r = mulberry32((Math.imul(m, 2654435761) ^ (side > 0 ? 0x9e37 : 0x7f4a) ^ seed) >>> 0);
+    const sA = W.xingS(m), sB = W.xingS(m + 1); // layouts must not depend on how much road exists yet
+    W.ensureRoadIndex(Math.ceil(sB / STEP) + 4);
+    const id = W.xingJ(m) === -1 ? Math.round(sA / BLOCK) : m + 0x40000; // legacy blocks keep their old seeds
+    const r = mulberry32((Math.imul(id, 2654435761) ^ (side > 0 ? 0x9e37 : 0x7f4a) ^ seed) >>> 0);
     const out = [];
-    let s = m * BLOCK + 9;
-    const end = (m + 1) * BLOCK - 9;
+    let s = sA + W.xingHalf(m) + 3.8;
+    const end = sB - W.xingHalf(m + 1) - 3.8;
     while (s < end - 7) {
       const p = W.roadPoint(s);
       const dist = W.districtAt(p.z);
@@ -793,10 +1427,16 @@ export function createGen(THREE, seed, region) {
         for (const j of [0, 1, 3, 1, 2, 3]) A.v(p[j][0] - ox, p[j][1], p[j][2] - oz, 0, 1, 0, p[j][3], p[j][4], WHITE, 0, 0);
       }
     }
+    if (k === 0) { // END: a jersey barrier across the start of the road, just behind the spawn
+      const p = W.roadPoint(0), fx = Math.sin(p.h), fz = Math.cos(p.h), bx = p.x - fx * 5, bz = p.z - fz * 5, hw = ROAD_EDGE + 1.5;
+      box(G, 'trim', bx, p.y - 0.3, bz, p.h, 0, 0, 0, hw * 2, 1.4, 0.8, CONCRETE, null, { ao: false });
+      for (let t = -hw + 1; t < hw - 0.5; t += 2) box(G, 'trim', bx, p.y + 0.55, bz, p.h, t + 0.5, 0, 0.42, 1, 0.45, 0.04, (Math.round((t + hw) / 2) & 1) ? col('#d8382a') : WHITE, null, { ao: false });
+      G.footS.push(bx, bz, p.h, hw, 0.4);
+    }
     if (CA) caSegmentProps(G, i0, i1);
     sfSegment(G, k, i0, i1, s0, s1, lights); // city furniture & buildings wherever a district is urban
-    const { groups, transfer, foot } = G.out();
-    return { msg: { type: 'segment', k, ox, oz, groups, lights, foot }, transfer };
+    const { groups, transfer, foot, footS } = G.out();
+    return { msg: { type: 'segment', k, ox, oz, groups, lights, foot, footS }, transfer };
   }
 
   function caSegmentProps(G, i0, i1) {
@@ -827,7 +1467,8 @@ export function createGen(THREE, seed, region) {
       for (let i = i0; i < i1; i++) {
         const sa = i * STEP, sb = sa + STEP;
         if (!W.citySide(road.zs[i], side)) continue;
-        if (W.intersectionDist(sa + 1) < 5.5) continue;
+        const pm = RP(sa + 1, side * (ROAD_EDGE + 1.7));
+        if (W.xingCut(sa + 1, pm.x, pm.z)) continue;
         const a0 = RP(sa, side * ROAD_EDGE), b0 = RP(sb, side * ROAD_EDGE);
         const a1 = RP(sa, side * (ROAD_EDGE + SIDEWALK)), b1 = RP(sb, side * (ROAD_EDGE + SIDEWALK));
         const ya = a0.y + 0.17, yb = b0.y + 0.17;
@@ -839,39 +1480,45 @@ export function createGen(THREE, seed, region) {
       }
     }
     // ---- intersections: cross streets, crosswalks, signals
-    for (let m = Math.ceil(s0 / BLOCK); m * BLOCK < s1; m++) {
-      const sb = m * BLOCK, pc = RP(sb, 0);
+    for (let m = W.xingFrom(s0); W.xingS(m) < s1; m++) {
+      const sb = W.xingS(m), pc = RP(sb, 0), xj = W.xingJ(m), legacy = xj === -1, xh = W.xingHalf(m);
       const anyCity = W.citySide(pc.z, -1) || W.citySide(pc.z, 1);
       if (!anyCity) continue;
-      for (const sc of [sb - 6.5, sb + 6.5]) { // zebra crosswalks
+      const crossOn = (side) => { if (legacy) return true; const q = RP(sb, side * 20); return W.edgeOn(1, Math.floor(q.x / CHUNK), xj) > 0 || W.edgeOn(1, Math.floor(q.x / CHUNK) + side, xj) > 0 || W.edgeOn(1, Math.floor(q.x / CHUNK) - side, xj) > 0; };
+      if (!legacy && !crossOn(-1) && !crossOn(1)) continue;
+      for (const sc of [sb - xh - 1.3, sb + xh + 1.3]) { // zebra crosswalks
         for (let lt = -ROAD_HALF + 0.3; lt <= ROAD_HALF - 0.3; lt += 0.9) {
           const a = RP(sc - 1.5, lt - 0.22), b = RP(sc + 1.5, lt - 0.22), c = RP(sc + 1.5, lt + 0.22), d = RP(sc - 1.5, lt + 0.22);
           quad(G, 'paint', [a.x, a.y + 0.045, a.z], [b.x, b.y + 0.045, b.z], [c.x, c.y + 0.045, c.z], [d.x, d.y + 0.045, d.z], [0, 1, 0], null, WHITE);
         }
       }
       { // stop lines
-        for (const [sc, lo, hi] of [[sb - 8.6, 0.2, ROAD_HALF - 0.2], [sb + 8.6, -ROAD_HALF + 0.2, -0.2]]) {
+        for (const [sc, lo, hi] of [[sb - xh - 3.4, 0.2, ROAD_HALF - 0.2], [sb + xh + 3.4, -ROAD_HALF + 0.2, -0.2]]) {
           const a = RP(sc - 0.25, lo), b = RP(sc + 0.25, lo), c = RP(sc + 0.25, hi), d = RP(sc - 0.25, hi);
           quad(G, 'paint', [a.x, a.y + 0.045, a.z], [b.x, b.y + 0.045, b.z], [c.x, c.y + 0.045, c.z], [d.x, d.y + 0.045, d.z], [0, 1, 0], null, WHITE);
         }
       }
       for (const side of [-1, 1]) {
         if (!W.citySide(pc.z, side)) continue;
-        const a = RP(sb - 5.2, side * ROAD_EDGE), b = RP(sb + 5.2, side * ROAD_EDGE), c = RP(sb + 5.2, side * 78), d = RP(sb - 5.2, side * 78);
-        quad(G, 'road2', [a.x, a.y + 0.02, a.z], [b.x, b.y + 0.02, b.z], [c.x, c.y - 0.1, c.z], [d.x, d.y - 0.1, d.z], [0, 1, 0], null, WHITE);
+        if (legacy) {
+          const a = RP(sb - 5.2, side * ROAD_EDGE), b = RP(sb + 5.2, side * ROAD_EDGE), c = RP(sb + 5.2, side * 78), d = RP(sb - 5.2, side * 78);
+          quad(G, 'road2', [a.x, a.y + 0.02, a.z], [b.x, b.y + 0.02, b.z], [c.x, c.y - 0.1, c.z], [d.x, d.y - 0.1, d.z], [0, 1, 0], null, WHITE);
+        } else if (!crossOn(side) || !W.xingSig(m)) continue; // the grid's own pavement reaches the kerb; poles only at signals
         // signal pole on the near-side corner, arm reaching over the lanes
-        const sg = RP(sb - side * 7.4, side * (ROAD_EDGE + 0.8));
+        const sg = RP(sb - side * (xh + 2.2), side * (ROAD_EDGE + 0.8));
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, 0, 0, 0, 0.22, 6.2, 0.22, DARK, null, { ao: false });
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, side * 3.1, 5.9, 0, 6.4, 0.14, 0.14, DARK, null, { ao: false });
         for (const hl of [K.LANE, K.LANE2]) { // a signal head over each lane
-          const hd = RP(sb - side * 7.4, side * hl);
+          const hd = RP(sb - side * (xh + 2.2), side * hl);
           box(G, 'trim', hd.x, hd.y + 0.17, hd.z, hd.h, 0, 4.6, 0, 0.4, 1.3, 0.4, col('#2c3a2c'), null, { ao: false });
         }
         // the lamps themselves are drawn live by the game so they can cycle
-        const nameIdx = Math.abs((m * 7 + (side > 0 ? 3 : 0)) % 16);
+        const nameIdx = legacy ? Math.abs((Math.round(sb / BLOCK) * 7 + (side > 0 ? 3 : 0)) % 16) : W.signCell(1, xj, sg.x, sg.z);
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, side * 0.0, 3.2, 0, 0.06, 0.04, 0.04, DARK, null, { ao: false });
-        atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, 0, 3.0, 0, 1.6, 0.34, 1, nameIdx, 4);
-        atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, -0.01, 3.0, 0, 1.6, 0.34, -1, nameIdx, 4);
+        if (nameIdx >= 0) {
+          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, 0, 3.0, 0, 1.6, 0.34, 1, nameIdx, 16);
+          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, -0.01, 3.0, 0, 1.6, 0.34, -1, nameIdx, 16);
+        }
       }
     }
     // ---- street furniture along the corridor
@@ -1015,14 +1662,19 @@ export function createGen(THREE, seed, region) {
     // ---- landmarks whose spot falls in this stretch
     for (const L of W.landmarks()) if (L.s >= s0 && L.s < s1) LM.build(G, L);
     // ---- corridor buildings, block by block
-    for (let m = Math.floor((s0 - BLOCK) / BLOCK); m * BLOCK < s1 + BLOCK; m++) {
-      if (m < 0) continue;
+    for (let m = Math.max(0, W.xingFrom(s0) - 1); W.xingS(m) < s1; m++) {
       for (const side of [-1, 1]) {
         for (const lot of lotsForBlock(m, side)) {
           if (lot.s < s0 || lot.s >= s1) continue;
           const pz = W.roadPoint(lot.s).z;
           if (!W.buildingSide(pz, side)) continue;
           const p = W.roadPoint(lot.s, side * (SETBACK + lot.d / 2));
+          if (W.inBox(p.x, p.z)) { // the city's streets own their right-of-way
+            const cs = Math.cos(p.h), sn = Math.sin(p.h);
+            let hit = false;
+            for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) { const lx = a * lot.d / 2, lz = b * lot.w / 2; if (W.rowHit(p.x + lx * cs + lz * sn, p.z - lx * sn + lz * cs, 1.0)) hit = true; }
+            if (hit) continue;
+          }
           const u = (p.x - W.roadXAtZ(p.z)) * W.OCEAN_SIDE;
           if (u > W.coastDist(p.z) - 28 - lot.d / 2) continue;
           if (W.baseH(p.x, p.z) < 0.9) continue;
@@ -1047,5 +1699,5 @@ export function createGen(THREE, seed, region) {
     LM.build(G, L);
     return { L, ...G.out() };
   }
-  return { world: W, chunk, segment, landmark };
+  return { world: W, chunk, segment, landmark, T };
 }
