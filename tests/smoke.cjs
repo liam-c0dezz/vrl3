@@ -112,9 +112,15 @@ async function physicsChecks(page, tag) {
   const t4 = await page.evaluate(() => {
     const g = window.__game; g.clearNpcs();
     const feet = window.__nearFeet(g.car.x, g.car.z, 300).filter((f) => f[3] > 4 && f[4] > 4).sort((a, b) => Math.hypot(a[0] - g.car.x, a[1] - g.car.z) - Math.hypot(b[0] - g.car.x, b[1] - g.car.z));
-    const f = feet[0]; if (!f) return null;
-    const nx = Math.cos(f[2]), nz = -Math.sin(f[2]), sx = f[0] + nx * (f[3] + 9), sz = f[1] + nz * (f[3] + 9);
-    const a = Math.atan2(-nx, -nz) + 0.52;
+    // the nearest building whose approach point is open ground: the car must start clear of every solid (a start inside a neighbour pins it between two walls)
+    const all = window.__nearFeet(g.car.x, g.car.z, 340);
+    let f = null, sx = 0, sz = 0, a = 0, nx = 0, nz = 0;
+    for (const c of feet) {
+      nx = Math.cos(c[2]); nz = -Math.sin(c[2]); sx = c[0] + nx * (c[3] + 9); sz = c[1] + nz * (c[3] + 9); a = Math.atan2(-nx, -nz) + 0.52;
+      const probe = { cx: sx, cz: sz, h: a, hl: 4.5, hw: 3 }; // the car plus room to turn in
+      if (!all.some((o) => window.__sat(probe, window.__footBox(o)) > 0)) { f = c; break; }
+    }
+    if (!f) return null;
     g.setPlayer({ x: sx, z: sz, h: a, vx: Math.sin(a) * 15, vz: Math.cos(a) * 15 });
     return f;
   });
