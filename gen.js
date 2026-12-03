@@ -850,7 +850,7 @@ export function createGen(THREE, seed, region) {
     };
     for (const [ta, tb] of steps) {
       const [xa, za] = P(ta, 0), [xb, zb] = P(tb, 0), [xm, zm] = P((ta + tb) / 2, 0);
-      if (kind === 1 && roadD(xm, zm) < ROAD_EDGE + 0.4) continue; // the boulevard's own surface is here
+      if (kind === 1 && roadD(xm, zm) < ROAD_EDGE + 0.4) { flushMed(); flushRail(); continue; } // the boulevard's own surface is here: end any solid median or rail run so it never spans the road
       const bm = eOn === 2 ? W.bridgeAt(xm, zm) : null;
       const ya = streetY(xa, za), yb = streetY(xb, zb);
       const pa = (a) => { const [x, z] = P(ta, a); return [x, ya, z]; }, pb = (a) => { const [x, z] = P(tb, a); return [x, yb, z]; };
@@ -1265,13 +1265,17 @@ export function createGen(THREE, seed, region) {
           if (b - a < 2) continue;
           const m = (a + b) / 2, lx = kind === 0 ? (e === 'W' ? H : 64 - H) : m, lz = kind === 0 ? m : (e === 'S' ? H : 64 - H);
           if (!ok(lx, lz) && W.rowHit(ox + lx, oz + lz, -0.5)) continue;
+          { // never across the boulevard or its sidewalk: test both ends and the middle
+            const ha = (b - a) / 2, ends = kind === 0 ? [[lx, lz - ha], [lx, lz], [lx, lz + ha]] : [[lx - ha, lz], [lx, lz], [lx + ha, lz]];
+            if (ends.some(([px, pz]) => roadD(ox + px, oz + pz) < ROAD_EDGE + K.SIDEWALK + 0.5)) continue;
+          }
           const y = hBuf[sample(lx, lz)];
           box(G, 'trim', ox + lx, y - 0.2, oz + lz, 0, 0, 0, 0, kind === 0 ? 0.6 : b - a, 1.1, kind === 0 ? b - a : 0.6, WALLC, null, { ao: false });
           pushS(G, ox + lx, oz + lz, 0, kind === 0 ? 0.3 : (b - a) / 2, kind === 0 ? (b - a) / 2 : 0.3);
           void sgn;
         }
       }
-    } else if (rr() < 0.6) { // pocket park: cross paths and a playground
+    } else if (rr() < 0.6 && roadD(ox + 32, oz + 32) > 40 && roadD(ox + 22, oz + 22) > ROAD_EDGE + K.SIDEWALK + 4) { // pocket park: cross paths and a playground (not where the boulevard cuts through)
       for (const ax of [0, 1]) {
         const y = hBuf[sample(32, 32)] + 0.03;
         box(G, 'sidewalk', ox + 32, y, oz + 32, ax ? Math.PI / 2 : 0, 0, 0, 0, 2.4, 0.04, 40, WHITE, null, { ao: false });
