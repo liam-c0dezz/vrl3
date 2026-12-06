@@ -29,7 +29,7 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 - **Lots:** buildings with a skyline that rises toward each core, plazas with fountains, striped parking lots, gas stations, warehouses and parks. Parked cars, pumps, bridge rails and piers are solid.
 - **City map (B):** a full-screen map that zooms from single buildings out to the whole region, about 21 km across: districts by colour and name, street names, parks, water, bridges, every landmark, traffic and police. It's drawn from cached tiles at eight zoom levels, so it stays fast. Drag or use the arrow keys to pan, scroll or pinch to zoom toward the cursor, 0 fits the whole city, L shows the legend; a compass and a metric/imperial scale bar sit in the corners. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
 - **Destinations:** a tall orange beacon marks the spot over the rooftops, the minimap pins it (on the rim when it's off the map), and the HUD shows its name, distance and a direction arrow. Reach it and the destination clears.
-- **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the streets, parks and landmarks. O (or a tap) switches its range between 420 m, 1.2 km and 3 km, and the street you're on is named under it.
+- **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the streets, parks and landmarks. O (or a tap) switches its range between 0.3 mi, 0.7 mi and 1.9 mi (420 m, 1.2 km, 3 km), and the street you're on is named under it.
 - **The main street** is a four-lane boulevard, two lanes each way, with dashed lane lines and a signal over every lane.
 - **Side streets** at every intersection lead into a grid of real four-lane back streets, every 64 m, with centre and edge lines and zebra crossings at each corner. You can leave the main road and explore. Buildings are solid.
 - **Traffic** fills all four lanes of the boulevard. It follows the car ahead and stops at red lights. Signals cycle green, yellow, red.
@@ -122,7 +122,7 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 | F | Photo mode (Enter saves a PNG) |
 | L / J | Headlights / horn |
 | B / Shift+B | City map (click to set a destination) / minimap on or off |
-| O | Minimap range: 420 m, 1.2 km, 3 km |
+| O | Minimap range: 0.3, 0.7, 1.9 mi |
 | Q / Shift+V | Radio / all sound |
 | G / N | Next city (LA, Miami, Chicago, New York) / new road |
 | M | Menu (Esc closes it) |

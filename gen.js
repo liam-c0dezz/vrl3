@@ -684,8 +684,11 @@ export function createGen(THREE, seed, region) {
       box(G, 'trim', x, y, z, 0, 0, 0, 0, 0.18, 4.6, 0.18, DARK, null, { ao: false });
       box(G, 'trim', x, y + 3.2, z, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
       for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', x, y + 3.2 + dy - 0.1, z - 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
-      atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, (cx * 5 + cz * 3 & 15), 16);
-      atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, (cx * 7 + cz * 11 & 15), 16);
+      // the plates name the two streets that meet here, as the map does (a street not on the map, or with no plate in the atlas, gets none)
+      const cellX = W.edgeOn(0, cx, cz) || W.edgeOn(0, cx, cz - 1) ? W.signCell(0, cx, x, z) : -1;
+      const cellZ = W.edgeOn(1, cx, cz) || W.edgeOn(1, cx - 1, cz) ? W.signCell(1, cz, x, z) : -1;
+      if (cellX >= 0) atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, cellX, 16);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, cellZ, 16);
       for (let k2 = 0; k2 < 2; k2++) { // manhole covers in the lanes
         const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8), yb = hBuf[sample(mx - ox, 0)];
         if (okAt(mx - ox, 12)) tpl(G, 'trim', T.cyl, mx, yb + 0.03, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
@@ -1518,7 +1521,7 @@ export function createGen(THREE, seed, region) {
           box(G, 'trim', hd.x, hd.y + 0.17, hd.z, hd.h, 0, 4.6, 0, 0.4, 1.3, 0.4, col('#2c3a2c'), null, { ao: false });
         }
         // the lamps themselves are drawn live by the game so they can cycle
-        const nameIdx = legacy ? Math.abs((Math.round(sb / BLOCK) * 7 + (side > 0 ? 3 : 0)) % 16) : W.signCell(1, xj, sg.x, sg.z);
+        const nameIdx = legacy ? -1 : W.signCell(1, xj, sg.x, sg.z); // a legacy crossing is a short stub, not a named street on the map
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, side * 0.0, 3.2, 0, 0.06, 0.04, 0.04, DARK, null, { ao: false });
         if (nameIdx >= 0) {
           atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, 0, 3.0, 0, 1.6, 0.34, 1, nameIdx, 16);

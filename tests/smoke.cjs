@@ -262,6 +262,13 @@ async function newChecks(page, tag, mobile) {
   check(`${tag}: street-level map: names and buildings`, street.labels.streets >= 1 && street.bldg > 0, `${street.labels.streets} street labels, ${street.bldg} buildings in tiles (${street.feet} chunks seen)`);
   const cost = await page.evaluate(() => { const g = window.__game; let t = 0; for (let i = 0; i < 20; i++) { g.mapPan(50 / g.bigMap.scale, 0); g.drawBigMap(); t += g.mapStats().lastMs; } return t / 20; });
   check(`${tag}: cached map draw is fast`, cost < 30, `${cost.toFixed(1)} ms mean`);
+  // the tile cache settles: every tile in view gets baked and stays (no evict / re-bake loop)
+  const thr = await page.evaluate(async () => {
+    const g = window.__game, f0 = g.stats.frames, t0 = performance.now(); g.mapZoom(1.2, undefined, undefined, true);
+    while (g.mapStats().queue > 0 && g.stats.frames < f0 + 240 && performance.now() - t0 < 120000) await new Promise((r) => setTimeout(r, 50));
+    const q1 = g.mapStats().queue; g.drawBigMap(); return { q: q1, q2: g.mapStats().queue, frames: g.stats.frames - f0, tiles: g.mapStats().tiles };
+  });
+  check(`${tag}: map tiles settle (bake queue empties, nothing re-queued)`, thr.q === 0 && thr.q2 === 0, `queue ${thr.q}/${thr.q2} after ${thr.frames} frames, ${thr.tiles} tiles`);
   await page.evaluate(() => { const g = window.__game; g.mapZoom(4, undefined, undefined, true); g.mapZoom(0.03); });
   let minInk = 1;
   for (let k = 0; k < 10; k++) { await waitFrames(page, 1); minInk = Math.min(minInk, (await page.evaluate((bg) => window.__ink('bigmapCv', bg), theme)).ink); }
@@ -277,6 +284,7 @@ async function newChecks(page, tag, mobile) {
   const fit = await page.evaluate(() => { const g = window.__game, f = g.mapView(), b = g.world.bounds(); return f.x0 <= b.x0 && f.x1 >= b.x1 && f.z0 <= b.z0 && f.z1 >= b.z1; });
   check(`${tag}: ← pans the map west (+x), 0 fits the city`, cx1 > cx0 && fit, `cx ${cx0.toFixed(0)} → ${cx1.toFixed(0)}`);
   await page.keyboard.press('KeyL'); await waitFrames(page, 3);
+  check(`${tag}: L shows the legend and lights its button`, await page.evaluate(() => window.__game.bigMap.legend && document.querySelector('#bigmap [data-bm=legend]').classList.contains('on')));
   await page.screenshot({ path: path.join(OUT, `${tag}-bigmap-legend.png`) });
   await page.keyboard.press('KeyB'); await waitFrames(page, 2);
 }
@@ -443,10 +451,16 @@ async function run(browser, base, region, device) {
     await page.mouse.click(box.x, box.y);
     const wp = await page.evaluate(() => window.__game.waypoint());
     check(`${tag}: clicking the map sets a destination`, !!wp && Number.isFinite(wp.x) && Number.isFinite(wp.z));
+    const snap = await page.evaluate(() => { const g = window.__game, w = g.waypoint(); if (!w) return null; const sp = g.world.nearestStreetPoint(w.x, w.z), q = g.world.roadQuery(w.x, w.z, g.world.Q()); return { st: sp ? Math.hypot(sp.x - w.x, sp.z - w.z) : 1e9, road: q.d, label: w.label }; });
+    check(`${tag}: the destination is on a street (so arriving can fire)`, !!snap && (!!snap.label || snap.st < 1 || snap.road < 8), snap ? `${snap.label || ''} street ${snap.st.toFixed(1)} m, boulevard ${snap.road.toFixed(1)} m` : 'none');
     await page.keyboard.press('KeyB');
     await page.waitForTimeout(400);
     const after = await page.evaluate(() => ({ st: window.__game.state(), beacon: window.__game.beacon.visible, hud: !document.getElementById('wp').hidden && document.getElementById('wpDist').textContent }));
     check(`${tag}: B closes it and the beacon + HUD distance show`, !after.st.bigMap && !after.st.paused && after.beacon && !!after.hud, after.hud);
+    await page.keyboard.press('KeyP'); await page.keyboard.press('KeyB'); await page.waitForTimeout(300); await page.keyboard.press('KeyB'); await page.waitForTimeout(300);
+    const stillPaused = await page.evaluate(() => window.__game.state().paused);
+    await page.keyboard.press('KeyP');
+    check(`${tag}: closing the city map keeps a paused game paused`, stillPaused && !(await page.evaluate(() => window.__game.state().paused)));
     await page.evaluate(() => window.__game.setWaypoint(null));
 
     // garage: ten cars, switching works

@@ -2092,7 +2092,7 @@ const radio = {
 // ---------------------------------------------------------------------------
 const mapCv = document.getElementById('map'), mapCtx = mapCv.getContext('2d');
 const MAP_THEME = CHI ? { bg: '#e8e8e4', sea: '#5a9ab8', ink: '#1a2230', behind: 'rgba(26,34,48,.35)', car: '#e0403a', grid: 'rgba(26,34,48,.12)', street: '#ffffff' }
-  : NY ? { bg: '#ece8e0', sea: '#4a7aa8', ink: '#1b1d22', behind: 'rgba(27,29,34,.35)', car: '#f2b705', grid: 'rgba(27,29,34,.12)', street: '#ffffff' }
+  : NY ? { bg: '#ece8e0', sea: '#4a7aa8', ink: '#1b1d22', behind: 'rgba(27,29,34,.35)', car: '#e8402f', grid: 'rgba(27,29,34,.12)', street: '#ffffff' }
   : CA ? { bg: '#f3e2c4', sea: '#5a86c8', ink: '#2a1830', behind: 'rgba(42,24,48,.35)', car: '#ff6b57', grid: 'rgba(42,24,48,.12)', street: '#fff8ea' }
   : { bg: '#ece6dc', sea: '#3fa7c8', ink: '#1b1d2a', behind: 'rgba(27,29,42,.35)', car: '#ff3d9a', grid: 'rgba(27,29,42,.12)', street: '#ffffff' };
 let mapTimer = 0;
@@ -2122,13 +2122,24 @@ const MAP_ART = '#f2c45a', MAP_CASE = 'rgba(40,32,50,.55)';
 const lineAt = (kind, idx, x, z) => (world.lineInfoAt ? world.lineInfoAt(kind, idx, x, z) : world.lineInfo(kind, idx)); // street profile at a point (legacy outside the box)
 const LV = [4, 2, 1, 0.5, 0.25, 0.125, 0.0625, 0.03125], TILE = 256, TILE_MAX = MOBILE ? 64 : 110;
 const tiles = new Map(), bakeQueue = new Map();
-let useClock = 0;
+let useClock = 0, mapFrame = 0; // mapFrame: bumped per map draw; tiles drawn in the latest draw are never evicted
 const mapStat = { lastMs: 0, bakeMs: 0, baked: 0, miniMs: 0, labels: { streets: 0, districts: 0 } };
 const tKey = (z, tx, tz) => z * 1e12 + (tx + 5e5) * 1e6 + (tz + 5e5);
 const levelFor = (pxPerM) => clamp(Math.ceil(Math.log2(4 / pxPerM) - 1e-6), 0, 7);
+const levelNear = (pxPerM) => clamp(Math.round(Math.log2(4 / pxPerM)), 0, 7); // the nearest level: tiles scaled 0.71-1.41x, not always blown up
 const mkCanvas = (w, h) => { if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-const sampleCv = mkCanvas(64, 64), sampleCtx = sampleCv.getContext('2d');
+// one district raster per sample count, with a one-sample ring from the neighbouring tiles so smoothing matches across tile edges
+const SCV = {};
+const sampleCanvas = (n) => { if (!SCV[n]) { const cv = mkCanvas(n + 2, n + 2); SCV[n] = { cv, g: cv.getContext('2d') }; } return SCV[n]; };
 const SIGN_KIND = (k) => DRGB[k] || DRGB.rural;
+const ROAD_BAND = 640; // outside the box only the corridor along the boulevard is built up; beyond it the map shows open country
+function mapKind(x, z, cell) {
+  const k = world.districtAt2(x, z);
+  if (!world.inBox(x, z)) return k === 'water' || Math.abs(x - world.roadXAtZ(z)) < ROAD_BAND ? k : 'rural';
+  if (k !== 'water' && world.waterD(x, z) < cell * 0.5) return 'water'; // thin rivers and canals stay continuous between samples
+  return k;
+}
+const _mqT = world.Q();
 function bakeTile(z, tx, tz) {
   const t0 = performance.now();
   const k = LV[z], span = TILE / k, x0 = tx * span, z0 = tz * span, x1 = x0 + span, z1 = z0 + span;
@@ -2136,26 +2147,28 @@ function bakeTile(z, tx, tz) {
   const P = (x, zz) => [(x1 - x) * k, (z1 - zz) * k];
   let nb = 0;
   // 1. districts and water, sampled on a coarse grid and smoothed up
-  const st = z >= 5 ? 4 : 8, n = TILE / st;
-  const img = sampleCtx.createImageData(n, n), d = img.data;
-  for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) {
-    const c = SIGN_KIND(world.districtAt2(x1 - (u + 0.5) * st / k, z1 - (v + 0.5) * st / k)), i = (v * n + u) * 4;
+  const st = z >= 5 ? 4 : 8, n = TILE / st, N2 = n + 2, cell = st / k, SC = sampleCanvas(n);
+  const img = SC.g.createImageData(N2, N2), d = img.data;
+  for (let v = 0; v < N2; v++) for (let u = 0; u < N2; u++) {
+    const c = SIGN_KIND(mapKind(x1 - (u - 0.5) * cell, z1 - (v - 0.5) * cell, cell)), i = (v * N2 + u) * 4;
     d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
   }
-  sampleCtx.putImageData(img, 0, 0);
-  g.imageSmoothingEnabled = true; g.drawImage(sampleCv, 0, 0, n, n, 0, 0, TILE, TILE);
+  SC.g.putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = true; g.drawImage(SC.cv, 1, 1, n, n, 0, 0, TILE, TILE);
   g.lineCap = 'butt';
   const SX = world.GRID.SX / CHUNK, SZ = world.GRID.SZ / CHUNK;
   if (z >= 5) { // region band: arterials sampled every 256 m, bridges from the list
     g.strokeStyle = z >= 6 ? 'rgba(150,100,30,.38)' : 'rgba(150,100,30,.6)'; g.lineWidth = z >= 6 ? 1 : 1.5; g.beginPath();
     const i0 = Math.floor(x0 / CHUNK / SX) * SX, i1 = Math.ceil(x1 / CHUNK), j0 = Math.floor(z0 / CHUNK / SZ) * SZ, j1 = Math.ceil(z1 / CHUNK);
-    for (let i = i0; i <= i1; i += SX) {
+    // per 64 m edge (128 m at z 6), land only (bridges come from the list below), so a piece never runs out over the water; arterials are in the box only
+    const ES = z >= 6 ? 2 : 1, bb = world.bounds(), ja = Math.max(Math.floor(z0 / CHUNK), Math.floor(bb.z0 / CHUNK)), jb = Math.min(j1, Math.ceil(bb.z1 / CHUNK)), ia = Math.max(Math.floor(x0 / CHUNK), Math.floor(bb.x0 / CHUNK)), ib = Math.min(i1, Math.ceil(bb.x1 / CHUNK));
+    for (let i = Math.max(i0, Math.floor(bb.x0 / CHUNK / SX) * SX); i <= ib; i += SX) {
       if (!world.lineInfo(0, i).art) continue;
-      for (let j = Math.floor(z0 / CHUNK); j < j1; j += 4) if ((world.edgeOn(0, i, j) || world.edgeOn(0, i, j + 2)) && lineAt(0, i, i * CHUNK, (j + 2) * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [, c2] = P(i * CHUNK, (j + 4) * CHUNK); g.moveTo(a, b); g.lineTo(a, c2); }
+      for (let j = ja; j < jb; j += ES) if (world.edgeOn(0, i, j) === 1 && lineAt(0, i, i * CHUNK, (j + 0.5) * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [, c2] = P(i * CHUNK, (j + ES) * CHUNK); g.moveTo(a, b); g.lineTo(a, c2); }
     }
-    for (let j = j0; j <= j1; j += SZ) {
+    for (let j = Math.max(j0, Math.floor(bb.z0 / CHUNK / SZ) * SZ); j <= jb; j += SZ) {
       if (!world.lineInfo(1, j).art) continue;
-      for (let i = Math.floor(x0 / CHUNK); i < i1; i += 4) if ((world.edgeOn(1, i, j) || world.edgeOn(1, i + 2, j)) && lineAt(1, j, (i + 2) * CHUNK, j * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [c2] = P((i + 4) * CHUNK, j * CHUNK); g.moveTo(a, b); g.lineTo(c2, b); }
+      for (let i = ia; i < ib; i += ES) if (world.edgeOn(1, i, j) === 1 && lineAt(1, j, (i + 0.5) * CHUNK, j * CHUNK).art) { const [a, b] = P(i * CHUNK, j * CHUNK), [c2] = P((i + ES) * CHUNK, j * CHUNK); g.moveTo(a, b); g.lineTo(c2, b); }
     }
     g.stroke();
   } else { // neighbourhood / street level: every block, park and street
@@ -2194,6 +2207,22 @@ function bakeTile(z, tx, tz) {
     draw((info, e) => e !== 2 && !info.art, MAP_THEME.street, W);
     draw((info, e) => e !== 2 && info.art, MAP_ART, W);
     draw((info, e) => e === 2, '#f6f3ee', (info) => Math.max(1, W(info) - 1));
+    { // the boulevard's legacy cross-street stubs (78 m 'road2' pieces every block), which the lattice edges do not hold
+      const q = roadQuery((x0 + x1) / 2, (z0 + z1) / 2, _mqT);
+      if (q.d < span) {
+        g.strokeStyle = MAP_THEME.street; g.lineWidth = Math.max(1, 10.4 * k); g.beginPath();
+        for (let m = world.xingFrom(Math.max(0, q.s - span * 1.5)); world.xingS(m) < q.s + span * 1.5; m++) {
+          if (world.xingJ(m) !== -1) continue;
+          const sb = world.xingS(m), pc = roadPoint(sb, 0);
+          for (const side of [-1, 1]) {
+            if (!world.citySide(pc.z, side)) continue;
+            const a = roadPoint(sb, side * ROAD_EDGE), b = roadPoint(sb, side * 78), [ax, ay] = P(a.x, a.z), [bx, by] = P(b.x, b.z);
+            g.moveTo(ax, ay); g.lineTo(bx, by);
+          }
+        }
+        g.stroke();
+      }
+    }
     if (street) { // buildings we have seen (real footprints)
       g.fillStyle = MAP_BLDG;
       for (let cx = c0 - 1; cx <= c1 + 1; cx++) for (let cz = r0 - 1; cz <= r1 + 1; cz++) {
@@ -2218,18 +2247,30 @@ function bakeTile(z, tx, tz) {
   const ms = performance.now() - t0;
   mapStat.bakeMs = lerp(mapStat.bakeMs, ms, 0.2); mapStat.baked++;
   const mb = world.mapBounds(), keep = z >= 6 && x1 > mb.x0 && x0 < mb.x1 && z1 > mb.z0 && z0 < mb.z1; // the region overview stays; overview tiles the minimap bakes far down the road do not
-  return { cv, used: ++useClock, z, nb, keep };
+  return { cv, used: ++useClock, frame: mapFrame, z, nb, keep };
 }
+// the region overview (z 7) from four cached z 6 tiles at half size: ~0 ms instead of a ~40 ms bake
+function composeTile(tx, tz) {
+  const kids = [];
+  for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const t = tiles.get(tKey(6, 2 * tx + a, 2 * tz + b)); if (!t) return null; kids.push([a, b, t]); }
+  const cv = mkCanvas(TILE, TILE), g = cv.getContext('2d'), h = TILE / 2;
+  g.imageSmoothingEnabled = true;
+  for (const [a, b, t] of kids) g.drawImage(t.cv, (1 - a) * h, (1 - b) * h, h, h); // +x and +z are drawn left and up
+  const span = TILE / LV[7], x0 = tx * span, z0 = tz * span, mb = world.mapBounds();
+  return { cv, used: ++useClock, frame: mapFrame, z: 7, nb: 0, keep: x0 + span > mb.x0 && x0 < mb.x1 && z0 + span > mb.z0 && z0 < mb.z1 };
+}
+const z7Kids = (tx, tz, pri) => { for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) wantTile(6, 2 * tx + a, 2 * tz + b, pri); };
 function wantTile(z, tx, tz, pri) {
   const key = tKey(z, tx, tz);
   if (tiles.has(key)) return;
   const q = bakeQueue.get(key);
   if (!q || q.pri > pri) bakeQueue.set(key, { z, tx, tz, pri, key });
 }
-function evictTiles() {
-  if (tiles.size <= TILE_MAX) return;
-  const arr = [...tiles.entries()].filter(([, t]) => !t.keep).sort((a, b) => a[1].used - b[1].used); // the region overview is never evicted
-  for (let i = 0; i < arr.length && tiles.size > TILE_MAX; i++) tiles.delete(arr[i][0]);
+function evictTiles() { // the region overview (keep) is never evicted and does not count; nor is a tile drawn in the latest map draw
+  let n = 0; for (const t of tiles.values()) if (!t.keep) n++;
+  if (n <= TILE_MAX) return;
+  const arr = [...tiles.entries()].filter(([, t]) => !t.keep && t.frame !== mapFrame).sort((a, b) => a[1].used - b[1].used);
+  for (let i = 0; i < arr.length && n > TILE_MAX; i++, n--) tiles.delete(arr[i][0]);
 }
 function pumpBakes(budgetMs) {
   if (!bakeQueue.size) return 0;
@@ -2239,13 +2280,22 @@ function pumpBakes(budgetMs) {
   for (const q of order) {
     if (n && performance.now() - t0 > budgetMs) break;
     bakeQueue.delete(q.key);
+    if (q.z === 7) { // compose from z 6 when they are cached, else bake those first (a z 7 bake costs ~40 ms)
+      const t = composeTile(q.tx, q.tz);
+      if (t) { tiles.set(q.key, t); n++; continue; }
+      if (!q.kids) { z7Kids(q.tx, q.tz, q.pri - 1); bakeQueue.set(q.key, { ...q, kids: true }); continue; }
+    }
     tiles.set(q.key, bakeTile(q.z, q.tx, q.tz)); n++;
   }
   evictTiles();
   return n;
 }
-function tilesFootAdded(cx, cz) { // new footprints: drop the street-level tiles that cover that chunk
-  for (const z of [0, 1]) { const span = TILE / LV[z]; tiles.delete(tKey(z, Math.floor(cx * CHUNK / span), Math.floor(cz * CHUNK / span))); }
+function tilesFootAdded(cx, cz) { // new footprints: drop the street-level tiles that cover that chunk (and its overhang into the next tile)
+  for (const z of [0, 1]) {
+    const span = TILE / LV[z];
+    for (let tx = Math.floor((cx * CHUNK - 32) / span); tx <= Math.floor((cx * CHUNK + CHUNK + 32) / span); tx++)
+      for (let tz = Math.floor((cz * CHUNK - 32) / span); tz <= Math.floor((cz * CHUNK + CHUNK + 32) / span); tz++) tiles.delete(tKey(z, tx, tz));
+  }
 }
 // Draw tiles of level z for the view centred on (cx, cz) at `s` px/m. The caller's transform puts the
 // view centre at (0, 0). Missing tiles come from the nearest coarser cached ancestor (never a blank frame).
@@ -2257,14 +2307,14 @@ function blitTiles(g, cx, cz, s, halfW, halfH, z, priBase = 0) {
   for (let tx = tx0; tx <= tx1; tx++) for (let tz = tz0; tz <= tz1; tz++) {
     const sx = -((tx + 1) * span - cx) * s, sy = -((tz + 1) * span - cz) * s, sz = span * s;
     const t = tiles.get(tKey(z, tx, tz));
-    if (t) { t.used = ++useClock; g.drawImage(t.cv, sx, sy, sz + 0.6, sz + 0.6); continue; }
+    if (t) { t.used = ++useClock; t.frame = mapFrame; g.drawImage(t.cv, sx, sy, sz + 0.6, sz + 0.6); continue; }
     missing++;
     const dc = Math.hypot((tx + 0.5) * span - cx, (tz + 0.5) * span - cz) * s;
     wantTile(z, tx, tz, priBase + dc);
     for (let za = z + 1; za <= 7; za++) { // coarser ancestor: crop and scale up
       const spA = TILE / LV[za], ax = Math.floor(tx * span / spA), az = Math.floor(tz * span / spA), A = tiles.get(tKey(za, ax, az));
       if (!A) continue;
-      A.used = ++useClock;
+      A.used = ++useClock; A.frame = mapFrame;
       const u = ((ax + 1) * spA - (tx + 1) * span) * LV[za], v = ((az + 1) * spA - (tz + 1) * span) * LV[za], w = span * LV[za];
       g.drawImage(A.cv, u, v, w, w, sx, sy, sz + 0.6, sz + 0.6);
       break;
@@ -2277,12 +2327,13 @@ const roadLine = { xs: [], zs: [], n: 0 };
 function syncRoadLine() {
   for (let i = roadLine.n * 4; i < road.nFinal; i += 4) { roadLine.xs.push(road.xs[i]); roadLine.zs.push(road.zs[i]); roadLine.n++; }
 }
-function drawBoulevard(g, P, s, cx, cz, R2) {
+function drawBoulevard(g, P, s, cx, cz, R2, win = 0) { // win > 0: only the road within win metres (along s) of the nearest point
   syncRoadLine();
   const pxMin = 2.5, w = Math.max(2.4, K.ROAD_EDGE * 2 * s);
   const pts = [];
-  let lx = 1e9, ly = 1e9, prevIn = false;
-  for (let i = 0; i < roadLine.n; i++) {
+  let lx = 1e9, ly = 1e9, prevIn = false, i0 = 0, i1 = roadLine.n;
+  if (win) { const q = roadQuery(cx, cz, _mqT), D = STEP * 4; if (q.d !== Infinity) { i0 = Math.max(0, Math.floor((q.s - win - q.d) / D)); i1 = Math.min(roadLine.n, Math.ceil((q.s + win + q.d) / D) + 1); } }
+  for (let i = i0; i < i1; i++) {
     const x = roadLine.xs[i], z = roadLine.zs[i], inV = (x - cx) * (x - cx) + (z - cz) * (z - cz) < R2;
     if (!inV && !prevIn) { if (pts.length && pts[pts.length - 1] !== null) pts.push(null); prevIn = false; lx = 1e9; continue; }
     prevIn = inV;
@@ -2296,18 +2347,23 @@ function drawBoulevard(g, P, s, cx, cz, R2) {
   g.strokeStyle = MAP_ART; g.lineWidth = w; g.stroke();
 }
 function drawLandmarks(g, P, s, cx, cz, R2, named, occ) {
-  for (const L of world.landmarks()) {
-    if ((L.x - cx) ** 2 + (L.z - cz) ** 2 > R2) continue;
-    const [x, y] = P(L.x, L.z), big = named;
+  const vis = world.landmarks().filter((L) => (L.x - cx) ** 2 + (L.z - cz) ** 2 <= R2), pts = vis.map((L) => P(L.x, L.z));
+  vis.forEach((L, k) => { // icons first, so a label is never drawn over another landmark's icon
+    const [x, y] = pts[k], big = named;
     g.fillStyle = MAP_THEME.ink; g.beginPath(); g.roundRect ? g.roundRect(x - (big ? 7 : 4), y - (big ? 7 : 4), big ? 14 : 8, big ? 14 : 8, 3) : g.rect(x - 6, y - 6, 12, 12); g.fill();
     g.fillStyle = MAP_THEME.bg; g.beginPath(); g.arc(x, y, big ? 2.6 : 1.6, 0, 7); g.fill();
-    if (named && LANDMARK_NAME[L.id]) {
-      const name = LANDMARK_NAME[L.id];
-      g.font = '600 12px Archivo, system-ui, sans-serif';
-      if (occ && !occ.take(x + 10, y - 8, g.measureText(name).width + 4, 16)) continue;
+  });
+  if (named) {
+    g.font = '600 12px Archivo, system-ui, sans-serif';
+    vis.forEach((L, k) => {
+      const name = LANDMARK_NAME[L.id]; if (!name) return;
+      const [x, y] = pts[k], w = g.measureText(name).width + 4;
+      if (pts.some(([px, py], q) => q !== k && px + 8 > x + 10 && px - 8 < x + 10 + w && py + 8 > y - 8 && py - 8 < y + 8)) return;
+      if (occ && !occ.take(x + 10, y - 8, w, 16)) return;
       haloText(g, name, x + 11, y, 'left');
-    }
+    });
   }
+  if (occ) for (const [x, y] of pts) occ.block(x - 7, y - 7, 14, 14); // later labels (districts, streets) keep off the icons
 }
 function haloText(g, t, x, y, align = 'center', color = MAP_THEME.ink) {
   g.textAlign = align; g.textBaseline = 'middle'; g.lineJoin = 'round';
@@ -2322,6 +2378,9 @@ function makeOcc(W, H) {
     for (let i = a; i <= c; i++) for (let j = b; j <= d; j++) if (used[j * nx + i]) return false;
     for (let i = a; i <= c; i++) for (let j = b; j <= d; j++) used[j * nx + i] = 1;
     return true;
+  }, block(x, y, w, h) { // mark as taken whatever is there (icons, UI panels)
+    const a = Math.max(0, Math.floor(x / C)), b = Math.max(0, Math.floor(y / C)), c = Math.min(nx - 1, Math.floor((x + w) / C)), d = Math.min(ny - 1, Math.floor((y + h) / C));
+    for (let i = a; i <= c; i++) for (let j = b; j <= d; j++) used[j * nx + i] = 1;
   } };
 }
 function drawPin(g, x, y, sz) {
@@ -2331,8 +2390,9 @@ function drawPin(g, x, y, sz) {
 }
 function drawCarArrow(g, x, y, ang, sz = 1) {
   g.save(); g.translate(x, y); g.rotate(ang); g.scale(sz, sz);
-  g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
-  g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 6); g.lineTo(0, 3); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 6); g.lineTo(0, 3); g.lineTo(-6, 6); g.closePath();
+  g.lineJoin = 'round'; g.strokeStyle = MAP_THEME.bg; g.lineWidth = 4.5; g.stroke(); // a paper halo so it stands out on any line
+  g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5; g.fill(); g.stroke();
   g.restore();
 }
 function drawNpcDots(g, P, cx, cz, R2) {
@@ -2356,9 +2416,13 @@ const districtLabelAt = (x, z) => world.districtName(x, z) || DISTRICT_LABEL[wor
 
 // ---- the minimap: heading-up, blitted from the tile cache; O (or a tap) cycles its range
 const MAP_RANGES = [420, 1200, 3000];
-function setMapRange(r) { settings.mapRange = r; saveSettings(); toast('minimap · ' + (r >= 1000 ? (r / 1000).toFixed(1) + ' km' : r + ' m')); mapTimer = 0; }
+function setMapRange(r) { settings.mapRange = r; saveSettings(); toast('minimap · ' + fmtDist(r)); mapTimer = 0; } // in the readout's units (ft / mi)
 const cycleMapRange = () => setMapRange(MAP_RANGES[(MAP_RANGES.indexOf(settings.mapRange) + 1) % MAP_RANGES.length]);
+let mapNight = -1;
 function drawMap() {
+  mapFrame++;
+  const nv = Math.round(night * 10) / 10; // dim the paper at night
+  if (nv !== mapNight) { mapNight = nv; mapCv.style.filter = nv ? `brightness(${(1 - 0.3 * nv).toFixed(2)}) saturate(${(1 - 0.15 * nv).toFixed(2)})` : ''; }
   const dpr = Math.min(devicePixelRatio || 1, 2), S = mapCv.clientWidth || 150;
   if (mapCv.width !== Math.round(S * dpr)) mapCv.width = mapCv.height = Math.round(S * dpr);
   const g = mapCtx, Rm = S / 2, range = settings.mapRange || 420, scale = (Rm - 8) / range;
@@ -2367,18 +2431,12 @@ function drawMap() {
   g.save(); g.beginPath(); g.arc(Rm, Rm, Rm - 2, 0, Math.PI * 2); g.clip();
   g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, S, S);
   g.translate(Rm, Rm); g.rotate(R.h);
-  const z = clamp(levelFor(scale * dpr) - (range <= 420 ? 1 : 0), 0, 7);
+  const z = clamp(levelFor(scale * dpr) - 1, 0, 7); // one level finer than the scale: sharp at every range, never a z 7 bake
   blitTiles(g, R.x, R.z, scale, Rm * 1.42, Rm * 1.42, z, 1e5);
   const P = (x, zz) => [-(x - R.x) * scale, -(zz - R.z) * scale], R2 = (range * 1.5) ** 2;
-  drawBoulevard(g, P, scale, R.x, R.z, R2);
+  drawBoulevard(g, P, scale, R.x, R.z, R2, range * 4);
   drawNpcDots(g, P, R.x, R.z, R2);
   drawLandmarks(g, P, scale, R.x, R.z, R2, false, null);
-  if (waypoint) { // the destination, pinned to the rim when it is off the map
-    let [x, y] = P(waypoint.x, waypoint.z);
-    const d = Math.hypot(x, y), lim = Rm - 14;
-    if (d > lim) { x = x / d * lim; y = y / d * lim; }
-    g.save(); g.translate(x, y); g.rotate(-R.h); drawPin(g, 0, 8, 5); g.restore();
-  }
   g.restore();
   drawCarArrow(g, Rm, Rm, 0);
   g.strokeStyle = MAP_THEME.ink; g.lineWidth = 2; g.beginPath(); g.arc(Rm, Rm, Rm - 2, 0, Math.PI * 2); g.stroke();
@@ -2386,7 +2444,19 @@ function drawMap() {
   g.fillStyle = MAP_THEME.ink; g.beginPath(); g.arc(lx, ly, 9, 0, 7); g.fill();
   g.fillStyle = MAP_THEME.bg; g.font = '600 10px "JetBrains Mono", ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText('N', lx, ly + 0.5);
-  if (range > 420) { g.font = '600 9px Archivo, system-ui, sans-serif'; g.fillStyle = MAP_THEME.ink; g.fillText(range >= 1000 ? (range / 1000).toFixed(1) + ' km' : range + ' m', Rm, S - 12); }
+  if (waypoint) { // the destination, pinned to the rim when it is off the map; drawn after the N badge so it is never hidden under it
+    const x = -(waypoint.x - R.x) * scale, y = -(waypoint.z - R.z) * scale, c = Math.cos(R.h), sn = Math.sin(R.h);
+    let sx = x * c - y * sn, sy = x * sn + y * c; // heading-up screen offset from the centre
+    const d = Math.hypot(sx, sy), lim = Rm - 14;
+    if (d > lim) { // on the rim; next to the N badge it slides along the rim, out from under the badge
+      let a = Math.atan2(sy, sx);
+      const b = Math.atan2(ly - Rm, lx - Rm), need = 20 / lim, df = wrapAngle(a - b);
+      if (Math.abs(df) < need) a = b + (df < 0 ? -need : need);
+      sx = Math.cos(a) * lim; sy = Math.sin(a) * lim;
+    }
+    drawPin(g, Rm + sx, Rm + sy + 8, 5);
+  }
+  if (range > 420) { g.font = '600 9px Archivo, system-ui, sans-serif'; g.fillStyle = MAP_THEME.ink; g.textAlign = 'center'; g.fillText(fmtDist(range), Rm, S - 12); }
   mapStat.miniMs = lerp(mapStat.miniMs, performance.now() - t0, 0.3);
 }
 let streetTimer = 0;
@@ -2396,7 +2466,7 @@ function updateMapStreet(dt) {
   streetTimer = 0.25;
   const st = car.d < ROAD_EDGE ? world.streetName('road') : streetAt(car.x, car.z);
   const dn = districtLabelAt(car.x, car.z);
-  const txt = st ? `on ${st} · ${dn}` : dn;
+  const txt = st ? `${TOUCH ? '' : 'on '}${st} · ${dn}` : dn; // phones: no 'on', the strip is narrow
   const el = $('mapStreet'); if (el && el.textContent !== txt) el.textContent = txt;
 }
 // idle tile work while driving: the minimap's tiles and the region overview, a little per frame
@@ -2430,10 +2500,16 @@ function mapZoom(s, ax, ay, instant = false) {
   if (instant) { const w = screenToWorld(bigMap.ax, bigMap.ay); bigMap.scale = bigMap.target; bigMap.cx = w.x + (bigMap.ax - W / 2) / bigMap.scale; bigMap.cz = w.z + (bigMap.ay - H / 2) / bigMap.scale; clampView(); }
   bigMap.dirty = true;
 }
+// the map area the UI panels leave free (canvas px): below the info panel, above the button bar
+function bmFree() {
+  const [W, H] = bmSize(), r = bigCv.getBoundingClientRect(), top = document.querySelector('#bigmap .bm-top'), bar = document.querySelector('#bigmap .bm-bar');
+  const t = top ? top.getBoundingClientRect() : null, b = bar ? bar.getBoundingClientRect() : null;
+  return { y0: t && t.height ? t.bottom - r.top : 0, y1: b && b.height ? b.top - r.top : H, W, H, top: t, bar: b, cv: r };
+}
 function mapFit(b = world.bounds()) {
-  const [W, H] = bmSize();
-  bigMap.cx = (b.x0 + b.x1) / 2; bigMap.cz = (b.z0 + b.z1) / 2;
-  bigMap.scale = bigMap.target = clamp(Math.min((W - 60) / (b.x1 - b.x0), (H - 140) / (b.z1 - b.z0)), S_MIN, S_MAX);
+  const F = bmFree(), y0 = F.y0 + 12, y1 = Math.max(y0 + 100, F.y1 - 12);
+  bigMap.scale = bigMap.target = clamp(Math.min((F.W - 60) / (b.x1 - b.x0), (y1 - y0) / (b.z1 - b.z0)), S_MIN, S_MAX);
+  bigMap.cx = (b.x0 + b.x1) / 2; bigMap.cz = (b.z0 + b.z1) / 2 - (F.H / 2 - (y0 + y1) / 2) / bigMap.scale; // the city's centre in the middle of the free area
   bigMap.dirty = true;
 }
 function mapView() { const [W, H] = bmSize(), s = bigMap.scale; return { x0: bigMap.cx - W / 2 / s, x1: bigMap.cx + W / 2 / s, z0: bigMap.cz - H / 2 / s, z1: bigMap.cz + H / 2 / s }; }
@@ -2459,18 +2535,19 @@ function updateBigMap(dt) {
   }
   clampView();
   const baked = pumpBakes(bigMap.dirty ? 6 : 10);
-  if (bigMap.dirty || baked || (simT * 10 | 0) !== bigMap.pulse) drawBigMap();
+  if (bigMap.dirty || baked || ((performance.now() / 100) | 0) !== bigMap.pulse) drawBigMap(); // idle: 10 Hz for the pulsing ring
 }
 function drawBigMap() {
   if (!bigMap.open) return;
   const t0 = performance.now();
+  mapFrame++;
   bigMap.dirty = false; bigMap.pulse = (performance.now() / 100) | 0;
   const dpr = Math.min(devicePixelRatio || 1, 2), [Wc, Hc] = bmSize();
   if (bigCv.width !== Math.round(Wc * dpr) || bigCv.height !== Math.round(Hc * dpr)) { bigCv.width = Math.round(Wc * dpr); bigCv.height = Math.round(Hc * dpr); }
   const g = bigCtx, s = bigMap.scale, cx = bigMap.cx, cz = bigMap.cz;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = MAP_THEME.bg; g.fillRect(0, 0, Wc, Hc);
-  const z = levelFor(s * dpr);
+  const z = levelNear(s * dpr);
   g.save(); g.translate(Wc / 2, Hc / 2);
   g.imageSmoothingEnabled = true;
   blitTiles(g, cx, cz, s, Wc / 2, Hc / 2, z);
@@ -2478,10 +2555,15 @@ function drawBigMap() {
   const P = (x, zz) => [Wc / 2 - (x - cx) * s, Hc / 2 - (zz - cz) * s], R2 = ((Math.hypot(Wc, Hc) / 2 + 40) / s) ** 2;
   drawBoulevard(g, P, s, cx, cz, R2);
   if (s >= 0.25) drawNpcDots(g, P, cx, cz, R2);
-  const occ = makeOcc(Wc, Hc);
+  const occ = makeOcc(Wc, Hc), F = bmFree(), barY = F.y1;
+  // no labels under the UI: the info panel, the button bar, the compass, the scale bar and the legend
+  for (const q of [F.top, F.bar]) if (q && q.width) occ.block(q.left - F.cv.left - 6, q.top - F.cv.top - 6, q.width + 12, q.height + 12);
+  const scaleY = barY - 34;
+  occ.block(Wc - 56, 48, 44, 54); occ.block(14, scaleY - 24, 220, 44);
+  if (bigMap.legend) occ.block(Wc - 200, 116, 188, LEGEND.length * 19 + 24);
   // the player: arrow with a pulsing ring; an edge chevron with the distance when off screen
   const [px, py] = P(R.x, R.z);
-  const onScr = px > 10 && px < Wc - 10 && py > 10 && py < Hc - 10;
+  const onScr = px > 10 && px < Wc - 10 && py > Math.max(10, F.y0) && py < barY - 10; // under the UI panels counts as off screen
   if (onScr) {
     const rr = 12 + 4 * Math.sin(performance.now() / 250);
     g.strokeStyle = MAP_THEME.car; g.lineWidth = 2; g.globalAlpha = 0.7; g.beginPath(); g.arc(px, py, rr, 0, 7); g.stroke(); g.globalAlpha = 1;
@@ -2494,7 +2576,7 @@ function drawBigMap() {
     drawPin(g, wx, wy, 9); occ.take(wx - 10, wy - 24, 20, 24);
   }
   // labels: landmarks, districts (zoomed out), bridges and parks, streets (zoomed in)
-  drawLandmarks(g, P, s, cx, cz, R2, s >= 0.06, occ);
+  drawLandmarks(g, P, s, cx, cz, R2, s >= 0.05, occ);
   let nStreets = 0, nDistricts = 0;
   if (s <= 1.5) {
     for (const L of world.districtLabels()) {
@@ -2523,10 +2605,10 @@ function drawBigMap() {
   if (s >= 0.12) nStreets = drawStreetLabels(g, P, s, cx, cz, Wc, Hc, occ);
   // compass, scale bar (metric + imperial), legend
   drawCompass(g, Wc - 34, 80);
-  drawScaleBar(g, 20, Hc - (MOBILE ? 150 : 84), s);
+  drawScaleBar(g, 20, scaleY, s);
   if (bigMap.legend) drawLegend(g, Wc - 196, 120);
   if (!onScr) { // where the car is, from the edge of the map
-    const ang = Math.atan2(py - Hc / 2, px - Wc / 2), ex = clamp(px, 26, Wc - 26), ey = clamp(py, 70, Hc - 110);
+    const ang = Math.atan2(py - Hc / 2, px - Wc / 2), ex = clamp(px, 26, Wc - 26), eyLo = Math.max(70, F.y0 + 30), ey = clamp(py, eyLo, Math.max(eyLo, barY - 70)); // between the info panel and the scale bar
     g.save(); g.translate(ex, ey); g.rotate(ang); g.fillStyle = MAP_THEME.car; g.strokeStyle = MAP_THEME.ink; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(12, 0); g.lineTo(-6, -9); g.lineTo(-2, 0); g.lineTo(-6, 9); g.closePath(); g.fill(); g.stroke(); g.restore();
     g.font = '600 11px Archivo, system-ui, sans-serif'; haloText(g, 'You · ' + fmtDist(Math.hypot(R.x - cx, R.z - cz)), clamp(ex, 60, Wc - 60), ey + (ey > Hc / 2 ? -18 : 18));
@@ -2538,7 +2620,7 @@ function drawBigMap() {
 }
 function drawStreetLabels(g, P, s, cx, cz, Wc, Hc, occ) {
   let n = 0;
-  const allLines = s >= 0.9, gap = 420 / s;
+  const allLines = s >= 0.9, gap = 2 ** Math.round(Math.log2(420 / s)); // world metres, a power of two, so labels hold still while panning and zooming
   g.font = `600 ${s >= 2 ? 12 : 11}px Archivo, system-ui, sans-serif`;
   const view = mapView();
   for (const kind of [0, 1]) {
@@ -2548,14 +2630,18 @@ function drawStreetLabels(g, P, s, cx, cz, Wc, Hc, occ) {
     for (let idx = Math.ceil(lo / CHUNK / step) * step; idx * CHUNK <= hi; idx += step) {
       const info0 = world.lineInfo(kind, idx);
       if (!allLines && !(info0 && info0.art)) continue;
-      // label positions along the line: from the middle of the view outward, every ~420 px
-      for (const m of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const along = mid + m * gap;
+      // label positions along the line: on a world grid near the middle of the view, outward, every ~420 px
+      const base = Math.round(mid / gap) * gap, n0 = n;
+      for (const m of [0, 1, -1, 2, -2, 3, -3, 4, -4, 0.5, -0.5, 1.5, -1.5]) {
+        if (m % 1 && n > n0) break; // half steps only for a line that got no label on the grid
+        const along = base + m * gap;
         if (along < a0 + 40 / s || along > a1 - 40 / s) continue;
         const e = Math.floor(along / CHUNK);
         const on = kind ? world.edgeOn(1, e, idx) : world.edgeOn(0, idx, e);
         if (!on) continue;
         const x = kind ? along : idx * CHUNK, z = kind ? idx * CHUNK : along, info = lineAt(kind, idx, x, z);
+        if (!allLines && !info.art) continue; // outside the box the lattice's arterials are back streets
+        if (!world.inBox(x, z) && world.signCell(kind, idx, x, z) < 0) continue; // outside the box: only names the street signs there show
         const name = world.streetName(kind, idx, x, z);
         if (!name) continue;
         const [sx, sy] = P(x, z), w = g.measureText(name).width + 6;
@@ -2618,7 +2704,7 @@ function drawLegend(g, x, y) {
 }
 function updateBmInfo() {
   const el = $('bmInfo');
-  let t = waypoint ? 'Destination ' + fmtDist(Math.hypot(waypoint.x - R.x, waypoint.z - R.z)) + ' away' : 'Click anywhere to set a destination';
+  let t = waypoint ? 'Destination ' + fmtDist(Math.hypot(waypoint.x - R.x, waypoint.z - R.z)) + ' away' : (TOUCH ? 'Tap' : 'Click') + ' anywhere to set a destination';
   if (bigMap.hover) {
     const p = screenToWorld(bigMap.hover[0], bigMap.hover[1]);
     const st = streetAt(p.x, p.z);
@@ -2632,20 +2718,32 @@ function bigMapWorld(clientX, clientY) {
 }
 function setBigMap(on) {
   if (on === bigMap.open) return;
-  bigMap.open = on; paused = on || menuOpen; ui.paused.classList.toggle('hidden', !paused);
+  if (on) bigMap.wasPaused = paused && !menuOpen; // a pause the player chose stays on when the map closes
+  bigMap.open = on; paused = on || menuOpen || bigMap.wasPaused; ui.paused.classList.toggle('hidden', !paused);
   bigMap.keys.clear();
   if (!on) bakeQueue.clear(); // tiles still queued for the closed map would otherwise bake (up to ~20 ms each) while driving; the minimap re-queues its own
   if (on) {
     setMenu(false); paused = true; bigMap.cx = R.x; bigMap.cz = R.z;
     bigMap.scale = bigMap.target = bigMap.scale || 0.35;
     // the region overview first, synchronously, so zooming out is never empty
-    const mb = world.mapBounds();
-    for (const z of [7]) { const span = TILE / LV[z]; for (let tx = Math.floor(mb.x0 / span); tx <= Math.floor(mb.x1 / span); tx++) for (let tz = Math.floor(mb.z0 / span); tz <= Math.floor(mb.z1 / span); tz++) if (!tiles.has(tKey(z, tx, tz))) tiles.set(tKey(z, tx, tz), bakeTile(z, tx, tz)); }
+    const mb = world.mapBounds(), span = TILE / LV[7];
+    for (let tx = Math.floor(mb.x0 / span); tx <= Math.floor(mb.x1 / span); tx++) for (let tz = Math.floor(mb.z0 / span); tz <= Math.floor(mb.z1 / span); tz++) {
+      if (tiles.has(tKey(7, tx, tz))) continue;
+      for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const k6 = tKey(6, 2 * tx + a, 2 * tz + b); if (!tiles.has(k6)) { tiles.set(k6, bakeTile(6, 2 * tx + a, 2 * tz + b)); bakeQueue.delete(k6); } }
+      tiles.set(tKey(7, tx, tz), composeTile(tx, tz));
+    }
     bigMap.dirty = true;
   }
   $('bigmap').classList.toggle('hidden', !on);
   applyChrome();
   if (on) { drawBigMap(); pumpBakes(120); drawBigMap(); } // the tiles in view, at once (cached ones cost nothing)
+}
+// a free destination goes on the nearest drivable street (or the boulevard's lanes), so arriving within 22 m can happen
+function snapToStreet(x, z) {
+  const sp = world.nearestStreetPoint(x, z), q = roadQuery(x, z, _mqT);
+  const rp = q.d !== Infinity ? roadPoint(q.s, clamp(q.lat, -K.LANE2, K.LANE2)) : null;
+  const ds = sp ? Math.hypot(sp.x - x, sp.z - z) : Infinity, dr = rp ? Math.hypot(rp.x - x, rp.z - z) : Infinity;
+  return dr < ds ? rp : sp || { x, z };
 }
 function goToLandmark(L) { // stop in the outer lane in front of it
   const p = roadPoint(L.s, L.side * K.LANE2);
@@ -2681,14 +2779,20 @@ const endBmPtr = (e) => {
   if (bigMap.pinch) { if (bigMap.ptrs.size < 2) bigMap.pinch = null; bigMap.drag = null; return; }
   if (e.type === 'pointerup' && bigMap.drag && bigMap.moved < 6) { // a click, not a drag: snap to the nearest landmark if one is close, else drop a pin
     const p = bigMapWorld(e.clientX, e.clientY);
-    const L = world.landmarks().find((l) => Math.hypot(l.x - p.x, l.z - p.z) * bigMap.scale < 14);
-    if (L) goToLandmark(L); else setWaypoint(p.x, p.z);
+    let L = null, bd = 14;
+    for (const l of world.landmarks()) { const d = Math.hypot(l.x - p.x, l.z - p.z) * bigMap.scale; if (d < bd) { bd = d; L = l; } }
+    if (L) goToLandmark(L); else { const q = snapToStreet(p.x, p.z); setWaypoint(q.x, q.z); }
   }
   bigMap.drag = null;
 };
 bigCv.addEventListener('pointerup', endBmPtr); bigCv.addEventListener('pointercancel', endBmPtr);
 bigCv.addEventListener('pointerleave', () => { bigMap.hover = null; });
-bigCv.addEventListener('wheel', (e) => { e.preventDefault(); const r = bigCv.getBoundingClientRect(); mapZoom(bigMap.target * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+bigCv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const r = bigCv.getBoundingClientRect(), dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1); // Firefox scrolls in lines
+  mapZoom(bigMap.target * Math.exp(-clamp(dy, -300, 300) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+function setLegend(on) { bigMap.legend = on; bigMap.dirty = true; const b = document.querySelector('#bigmap [data-bm=legend]'); if (b) b.classList.toggle('on', on); }
 for (const b of document.querySelectorAll('#bigmap [data-bm]')) b.addEventListener('click', () => {
   const a = b.dataset.bm;
   if (a === 'close') setBigMap(false);
@@ -2697,9 +2801,9 @@ for (const b of document.querySelectorAll('#bigmap [data-bm]')) b.addEventListen
   else if (a === 'out') mapZoom(bigMap.target / 1.6);
   else if (a === 'me') { bigMap.cx = R.x; bigMap.cz = R.z; bigMap.dirty = true; }
   else if (a === 'fit') mapFit();
-  else if (a === 'legend') { bigMap.legend = !bigMap.legend; bigMap.dirty = true; b.classList.toggle('on', bigMap.legend); }
-  else if (a === 'next') { // the next landmark ahead of the car
-    const L = world.landmarks().filter((l) => l.s > car.s + 60).sort((p, q) => p.s - q.s)[0];
+  else if (a === 'legend') setLegend(!bigMap.legend);
+  else if (a === 'next') { // the next landmark ahead of the car; past the last one, back to the first
+    const all = world.landmarks().slice().sort((p, q) => p.s - q.s), L = all.find((l) => l.s > car.s + 60) || all[0];
     if (L) { goToLandmark(L); bigMap.cx = L.x; bigMap.cz = L.z; bigMap.dirty = true; }
   }
 });
@@ -2715,7 +2819,7 @@ function bigMapKey(e, down) { // keys while the city map is open (the game is pa
   if (c === 'KeyB' || c === 'Escape' || c === 'KeyM') setBigMap(false);
   else if (c === 'Digit0' || c === 'Numpad0') mapFit();
   else if (c === 'KeyC' || c === 'Space') { bigMap.cx = R.x; bigMap.cz = R.z; bigMap.dirty = true; e.preventDefault(); }
-  else if (c === 'KeyL') { bigMap.legend = !bigMap.legend; bigMap.dirty = true; }
+  else if (c === 'KeyL') setLegend(!bigMap.legend);
   return true;
 }
 addEventListener('resize', () => { bigMap.dirty = true; drawBigMap(); });
@@ -2730,14 +2834,17 @@ const beacon = (() => {
   grp.add(col, ring); grp.visible = false; scene.add(grp);
   return grp;
 })();
+let wpRot = 0;
 function updateWaypoint() {
   if (!waypoint) return;
   const dx = waypoint.x - R.x, dz = waypoint.z - R.z, d = Math.hypot(dx, dz);
   beacon.position.y = groundAt(waypoint.x, waypoint.z);
   beacon.children[1].scale.setScalar(1 + 0.15 * Math.sin(simT * 4));
   const rel = wrapAngle(Math.atan2(dx, dz) - R.h);
-  $('wpArrow').style.transform = `rotate(${(-rel * 180 / Math.PI).toFixed(1)}deg)`;
-  $('wpDist').textContent = (waypoint.label ? waypoint.label + ' · ' : '') + fmtDist(d);
+  wpRot += wrapAngle(-rel - wpRot); // unwrapped, so the CSS transition never spins the long way round through ±180°
+  const tf = `rotate(${(wpRot * 180 / Math.PI).toFixed(1)}deg)`, el = $('wpArrow'), dEl = $('wpDist'), txt = (waypoint.label ? waypoint.label + ' · ' : '') + fmtDist(d);
+  if (el.style.transform !== tf) el.style.transform = tf;
+  if (dEl.textContent !== txt) dEl.textContent = txt;
   if (d < 22) { bigMessage(waypoint.label || 'Arrived'); setWaypoint(null); }
 }
 
@@ -3129,7 +3236,7 @@ window.__game = {
   setBigMap, bigMap, mapZoom: (s, ax, ay, instant) => mapZoom(s, ax, ay, instant), mapPan: (dx, dz) => { bigMap.cx += dx; bigMap.cz += dz; clampView(); bigMap.dirty = true; }, mapView, mapFit: () => mapFit(),
   footHot: () => { let best = null, n = 0; for (const [k, f] of footCache) if (f.length > n) { n = f.length; best = { x: f[0], z: f[1], n: f.length / 5 }; } return best; }, // a cached chunk with the most buildings
   mapStats: () => ({ tiles: tiles.size, queue: bakeQueue.size, lastMs: mapStat.lastMs, bakeMs: mapStat.bakeMs, miniMs: mapStat.miniMs, scale: bigMap.scale, target: bigMap.target, labels: { ...mapStat.labels }, feet: footCache.size, bldg: [...tiles.values()].reduce((a, t) => a + (t.z <= 1 ? t.nb : 0), 0) }),
-  drawBigMap, drawMap, cycleMapRange, settings, screenToWorld: (x, y) => screenToWorld(x, y), setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
+  drawBigMap, drawMap, cycleMapRange, bakeTile: (z, tx, tz) => bakeTile(z, tx, tz), settings, screenToWorld: (x, y) => screenToWorld(x, y), setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
   state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size, wetTime, simT, y: car.y, mapRange: settings.mapRange }),

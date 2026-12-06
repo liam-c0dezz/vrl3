@@ -894,10 +894,19 @@ export function createWorld(seed, region) {
       if (!lineInfo(1, j).street) continue;
       for (let L = -200; L < CITY.LAND + 200; L += 32) { const x = toX(L, j * CHUNK); if (inBox(x, j * CHUNK)) add(streetName(1, j, x, j * CHUNK)); }
     }
+    // then the back streets outside the box (the legacy grid the endless road runs through), nearest the box first,
+    // north of it before south, so their plates read the same name as the map; slots stay in-box-first, so in-box cells never move
+    const J1 = Math.ceil(CITY.Z1 / CHUNK), J0 = Math.floor(CITY.Z0 / CHUNK) - 1;
+    const outLine = (j) => {
+      const z = j * CHUNK;
+      for (let L = -128; L <= 1280; L += 128) add(streetName(1, j, toX(L, z), z));
+      const r = roadXAtZ(z + CHUNK / 2);
+      for (let i = Math.floor((r - 1280) / CHUNK); i <= Math.ceil((r + 1280) / CHUNK); i++) add(streetName(0, i, i * CHUNK, z + CHUNK / 2));
+    };
+    for (let k = 0; k < 600 && _names.length < 256; k++) { outLine(J1 + k); if (k % 3 === 2) outLine(J0 - ((k / 3) | 0)); }
   }
   const signNames = () => _names.slice();
-  function signCell(axis, idx, x, z) {
-    if (!inBox(x, z)) return -1;
+  function signCell(axis, idx, x, z) { // -1 when the name has no plate in the atlas (far outside the box)
     const v = _nameIdx.get(streetName(axis, idx, x, z));
     return v === undefined ? -1 : v;
   }
