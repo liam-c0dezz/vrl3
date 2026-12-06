@@ -55,7 +55,7 @@ window.__footBox = (f) => ({ cx: f[0], cz: f[1], h: f[2], hl: f[4], hw: f[3] });
 window.__pairPen = (list, R = 120) => {
   const c = list[0]; let m = 0, pair = '';
   const near = list.filter((o) => Math.hypot(o.cx - c.cx, o.cz - c.cz) < R);
-  for (let i = 0; i < near.length; i++) for (let k = i + 1; k < near.length; k++) { const p = window.__sat(near[i], near[k]); if (p > m) { m = p; pair = near[i].kind + '/' + near[k].kind; } }
+  for (let i = 0; i < near.length; i++) for (let k = i + 1; k < near.length; k++) { const p = window.__sat(near[i], near[k]); if (p > m) { m = p; pair = near[i].kind + '/' + near[k].kind + ' at ' + Math.round(Math.min(Math.hypot(near[i].cx - c.cx, near[i].cz - c.cz), Math.hypot(near[k].cx - c.cx, near[k].cz - c.cz))) + ' m'; } }
   return [m, pair];
 };
 window.__nearFeet = (x, z, r) => { const out = []; for (const c of window.__game.chunks.values()) for (const f of [c.foot, c.footS]) if (f) for (let i = 0; i + 4 < f.length; i += 5) if (Math.hypot(f[i] - x, f[i + 1] - z) < r) out.push([f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]]); return out; };
@@ -139,7 +139,9 @@ async function physicsChecks(page, tag) {
   let pairMax = 0, pairWho = '', physMs = 0, samples = 0;
   for (let k = 0; k < 90; k++) {
     await waitFrames(page, 10);
-    const r = await page.evaluate(() => ({ p: window.__pairPen(window.__game.bodies()), ms: window.__game.stats.physMs }));
+    // pairs within 110 m: the solver covers NPCs within 120 m (ACTIVE_R) of the player; a pair that touched while both were
+    // farther out (kinematic, no contacts) is separated on its first solved step, so the outer 10 m is excluded
+    const r = await page.evaluate(() => ({ p: window.__pairPen(window.__game.bodies(), 110), ms: window.__game.stats.physMs }));
     if (r.p[0] > pairMax) { pairMax = r.p[0]; pairWho = r.p[1]; }
     physMs += r.ms; samples++;
   }
