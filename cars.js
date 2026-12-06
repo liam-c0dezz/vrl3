@@ -18,7 +18,7 @@ const FURIA_BODY = [[-2.27, 0.8, 0.52, 0.68, 0.72], [-2.14, 0.91, 0.58, 0.78, 0.
 const keys = (b, sz, sy) => b.map(([z, hw, sh, top, fen]) => [z * sz, hw, sh * sy, top * sy, fen * sy]);
 export const CARS = [
   // Two families of original designs in the Italian supercar idiom (no real names, badges or replicas):
-  // flowing 'curvy' front-engined and mid-engined berlinettas, and faceted 'angular' V12 wedges.
+  // flowing 'curvy' front-engined and mid-engined berlinettas, and faceted 'angular' V10 and V12 wedges.
   { id: 'rosso', name: 'Rosso Dodici', klass: 'Front-mid V12 berlinetta · Italian-style', color: 0xb0090f, vmax: 75, acc: 10, grip: 11.5, sound: [46, 100, 'sawtooth'], camH: 1.06,
     loft: 'curvy', L: 4.66, W: 1.99, wb: 2.72, track: 0.85, R: 0.36, Wd: 0.31, clr: 0.12, rim: 'fivey', wing: 'lip',
     body: ROSSO_BODY,

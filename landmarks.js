@@ -5,8 +5,8 @@
 export function createLandmarks(ctx) {
   const { THREE, W, box, tpl, quad, bake, col, FACADE } = ctx;
   const C = (h) => col(h);
-  const WHITE = C('#f4f0e8'), STONE = C('#d8cdb6'), LIME = C('#cfc4ae'), GRANITE = C('#9a8c84'), DARKG = C('#20252c');
-  const STEEL = C('#8a9096'), COPPER = C('#6fae98'), GOLD = C('#ffcf5a'), RED = C('#ff2a20'), BLACK = C('#16181c');
+  const WHITE = C('#f4f0e8'), LIME = C('#cfc4ae'), GRANITE = C('#9a8c84');
+  const STEEL = C('#8a9096'), GOLD = C('#ffcf5a'), RED = C('#ff2a20'), BLACK = C('#16181c');
   const uvOf = (style, off = 0) => { const [cw, fh] = FACADE[style]; return [1 / (8 * cw), 1 / (8 * fh), off, 0]; };
 
   // ---- primitives -----------------------------------------------------------------

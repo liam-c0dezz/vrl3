@@ -4,7 +4,6 @@ An endless open-world driving game for the browser. The road, terrain, plants an
 
 ## Regions
 
-- **Los Angeles and the Pacific coast:** the drive starts in LA, in Downtown LA, the beach cities or palm-lined neighbourhoods. It then runs out onto a coast road with the Pacific on your left: beaches and cliffs, and golden hills with chaparral, oaks, sycamores, eucalyptus and wind-bent cypress. More LA stretches come back along the way. The radio plays lo-fi on *101.9 Coastline FM*.
 Four cities. Each has hand-modelled landmarks along the drive: recognisable approximations at roughly real size, built from code. The district name in the corner switches to the landmark's name as you pass it.
 
 - **Los Angeles and the Pacific coast:** the drive starts in LA, in Downtown LA, the beach cities or palm-lined neighbourhoods. It then runs out onto a coast road with the Pacific on your left: beaches and cliffs, and golden hills with chaparral, oaks, sycamores, eucalyptus and wind-bent cypress. More LA stretches come back along the way. The radio plays lo-fi on *101.9 Coastline FM*.
@@ -71,7 +70,7 @@ Cars 1–9 are lofted: their bodies are swept through cross-sections, like a cla
 - **Curvy** (Rosso Dodici, Rosso Spider, Apex HX, Gran Corsa GT, Volta E): long swept headlamps with an LED brow that follow the fender, an oval grille with vertical slats, twin round tail lamps, gills behind the front wheels, a black diffuser band.
 - **Angular** (Saetta LP12, Furia V10, Vector 84, Circuit R): Y-shaped running lights, a big triangular side scoop ahead of the rear wheel, a full-width black rear grille with Y-shaped tail lamps and hexagonal pipes, carbon sills.
 
-All have dark sills, teardrop mirrors on stalks, door shut lines, brake calipers and their own wings. They're original designs in the style of Italian supercars, with no real names, badges or replicas. Traffic uses lower-detail versions of them.
+All have dark sills, teardrop mirrors on stalks, door shut lines, brake calipers, and each its own rear wing or a clean tail (Saetta LP12 and Volta E have none). They're original designs in the style of Italian supercars, with no real names, badges or replicas. Traffic uses lower-detail versions of them.
 
 ## Graphics
 
@@ -127,6 +126,8 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 | Q / Shift+V | Radio / all sound |
 | G / N | Next city (LA, Miami, Chicago, New York) / new road |
 | M | Menu (Esc closes it) |
+| H | Controls help |
+| U / P | Hide interface / pause |
 
 On phones: a steering pad at bottom left, Gas, Brake and Handbrake at bottom right, and Chase, Auto and Reset above them.
 
@@ -153,9 +154,9 @@ Links can also use `#sf` or `#sf-1234`.
 
 ## Tests
 
-`tests/opentest.mjs <region>` checks the open-world city in Node in under a minute: land area over 26 km², streets and buildings in nearly every chunk, every street reachable from the start, bridges over every water feature, per-chunk time and triangle budgets, determinism, and that the road outside the city is unchanged.
+`tests/opentest.mjs [regions…]` (all four by default) checks the open-world city in Node in under a minute: land area over 26 km², streets and buildings in nearly every chunk, every street reachable from the start, bridges over every water feature, per-chunk time and triangle budgets, determinism, and that the road outside the city is unchanged.
 
-`tests/smoke.cjs` runs both regions on a desktop viewport and a mobile (touch) viewport in headless Chromium. It checks:
+`tests/smoke.cjs [region]` runs all four cities (or one) on a desktop viewport, and LA and Miami also on a mobile (touch) viewport, in headless Chromium. It checks:
 
 - **World:** it builds in the worker; traffic, pedestrians and signals are present; auto-drive stays in lane.
 - **Open world:** the main street has four lanes and traffic in both its inner and outer lanes; cars drive the four-lane back-street grid; pedestrians fall over when hit; landmarks are placed and clear their ground.
