@@ -655,7 +655,7 @@ export function createGen(THREE, seed, region) {
       const lx = e === 0 ? SW : e === 1 ? CHUNK - SW : t, lz = e === 2 ? SW : e === 3 ? CHUNK - SW : t;
       if (!okAt(lx, lz)) continue;
       const b = sample(lx, lz);
-      if ((t / 16 + e) % 2 === 0) tpl(G, 'props', STREET_PALM, ox + lx, hBuf[b] - 0.1, oz + lz, rr() * 6, 0.85 + rr() * 0.2, 0.75 + rr() * 0.25, palmC(), rr());
+      if (((t - 8) / 16 + e) % 2 === 0) tpl(G, 'props', STREET_PALM, ox + lx, hBuf[b] - 0.1, oz + lz, rr() * 6, 0.85 + rr() * 0.2, 0.75 + rr() * 0.25, palmC(), rr());
       else if (rr() < 0.5) {
         box(G, 'trim', ox + lx, hBuf[b], oz + lz, 0, 0, 0, 0, 0.16, 6.5, 0.16, METAL, null, { ao: false });
         box(G, 'neon', ox + lx, hBuf[b], oz + lz, 0, 0, 6.5, 0, 0.5, 0.25, 0.5, LAMP, null, { ao: false });

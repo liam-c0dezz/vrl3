@@ -11,7 +11,8 @@ import { createCars, CARS, PAINT_SWATCHES } from './cars.js';
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const HASH = (location.hash || '').slice(1).match(/^(ca|sf|fl|chi|ny)(?:-(\d+))?$/);
-const SEED = (parseInt(params.get('seed'), 10) || (HASH && parseInt(HASH[2], 10)) || ((Math.random() * 1e9) | 0)) >>> 0;
+const seedOf = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; }; // seed 0 is a valid seed
+const SEED = (seedOf(params.get('seed')) ?? (HASH ? seedOf(HASH[2]) : null) ?? ((Math.random() * 1e9) | 0)) >>> 0;
 const rawRegion = params.get('region') || (HASH && HASH[1]) || 'ca';
 const REGION_ID = rawRegion === 'sf' || rawRegion === 'fl' ? 'sf' : rawRegion === 'chi' || rawRegion === 'ny' ? rawRegion : 'ca';
 const CA = REGION_ID === 'ca', SF = !CA, CHI = REGION_ID === 'chi', NY = REGION_ID === 'ny';
@@ -2968,7 +2969,7 @@ ui.photobar.addEventListener('click', (e) => {
   if (a === 'shoot') photo.save = true; else if (a === 'exit') setPhoto(false); else if (a === 'look') setLook(settings.look + 1); else if (a === 'time') nextTime(); else if (a === 'season') setSeason(seasonIdx + 1);
 });
 setAuto(true); setLook(settings.look); setCam(settings.cam);
-if (settings.season !== null && settings.season !== undefined) seasonIdx = settings.season;
+if (Number.isInteger(settings.season) && settings.season >= 0 && settings.season < 4) seasonIdx = settings.season; // a stale or hand-edited save never breaks the weather table
 autoSeasons = !!settings.autoSeasons;
 btn('season').querySelector('.v').textContent = SEASONS[seasonIdx];
 btn('time').querySelector('.v').textContent = PRESET_NAMES[presetIdx];
@@ -3252,7 +3253,7 @@ Object.assign(window.__game, {
   spawnTestCar(kind, x, z, h, v = 0) {
     if (kind === 'cop') {
       const rig = copPool.find((r) => !chase.cops.some((c) => c.rig === r)); if (!rig) return null;
-      const c = { rig, x, z, h, v, hit: 0, want: v, tx: x + Math.sin(h) * 100, tz: z + Math.cos(h) * 100 };
+      const c = { rig, x, z, h, v, hit: 0, want: v, tx: x + Math.sin(h) * 100, tz: z + Math.cos(h) * 100, best: Infinity, stuckT: 0 };
       initBody(c, 'cop', rig.mesh, 1800); c.vx = Math.sin(h) * v; c.vz = Math.cos(h) * v; chase.cops.push(c); rig.mesh.visible = true;
       return c.id;
     }

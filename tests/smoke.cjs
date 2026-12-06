@@ -496,7 +496,7 @@ async function run(browser, base, region, device) {
     check(`${tag}: photo mode exits`, !(await page.evaluate(() => window.__game.state().photo)));
 
     // settings persist across reloads
-    await page.keyboard.press('KeyX'); // -> riso
+    await page.keyboard.press('KeyX'); // look 0 -> 1 (poster)
     await page.reload();
     await page.waitForFunction(() => window.__game && window.__game.isReady(), null, { timeout: 600000 });
     check(`${tag}: look setting persists`, (await page.evaluate(() => window.__game.state().look)) === 1);
