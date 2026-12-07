@@ -651,7 +651,7 @@ function startWorker() {
   } catch (err) { useFallback(); }
 }
 startWorker();
-setTimeout(() => { if (!workerReady && !fallbackGen) useFallback(); }, 8000);
+setTimeout(() => { if (!workerReady && !fallbackGen) useFallback(); }, 20000); // the worker loads gen.js plus the fleet and city modules: give slow phones time before falling back to the main thread
 
 function request(req) {
   pending.set(req.key, req);
