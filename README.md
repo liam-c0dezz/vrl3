@@ -29,6 +29,9 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 - **Lots:** buildings with a skyline that rises toward each core, plazas with fountains, striped parking lots, gas stations, warehouses and parks. Parked cars, pumps, bridge rails and piers are solid.
 - **City map (B):** a full-screen map that zooms from single buildings out to the whole region, about 21 km across: districts by colour and name, street names, parks, water, bridges, every landmark, traffic and police. It's drawn from cached tiles at eight zoom levels, so it stays fast. Drag or use the arrow keys to pan, scroll or pinch to zoom toward the cursor, 0 fits the whole city, L shows the legend; a compass and a metric/imperial scale bar sit in the corners. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
 - **Destinations:** a tall orange beacon marks the spot over the rooftops, the minimap pins it (on the rim when it's off the map), and the HUD shows its name, distance and a direction arrow. Reach it and the destination clears.
+- **GPS route:** with a destination set, the route along the streets shows as a magenta line on the minimap and the city map, and as glowing chevrons on the road ahead. Leave the route and it re-plans within a couple of seconds.
+- **District cards:** entering a new district slides in a card with its name, the city and a line about the place.
+- **Hidden spots:** 24 glowing tokens per city, tucked under bridges, at alley ends, in park corners and on piers. Drive within 4 m to collect one. The HUD counts them (◆ 3/24), the city map marks the ones you've come within 150 m of, and progress is saved per city.
 - **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the streets, parks and landmarks. O (or a tap) switches its range between 0.3 mi, 0.7 mi and 1.9 mi (420 m, 1.2 km, 3 km), and the street you're on is named under it.
 - **The main street** is a four-lane boulevard, two lanes each way, with dashed lane lines and a signal over every lane.
 - **Side streets** at every intersection lead into a grid of real four-lane back streets, every 64 m, with centre and edge lines and zebra crossings at each corner. You can leave the main road and explore. Buildings are solid.
@@ -76,10 +79,12 @@ All have dark sills, teardrop mirrors on stalks, door shut lines, brake calipers
 
 - **Lighting and materials:** physically based materials lit by the sun with soft shadows, plus reflections of the live sky on glass, wet roads and clear-coated paint.
 - **Natural shade:** ambient light comes from a softened copy of the sky plus the surrounding city and ground, and is refreshed every few seconds, so streets in shadow read as grey asphalt rather than a blue cast.
-- **Post-processing:** HDR rendering with multi-level bloom, filmic (ACES) tone mapping, colour grading, slight chromatic aberration, grain and a vignette.
-- **Sky:** procedural clouds lit by the sun, a moon and stars.
+- **Post-processing:** HDR rendering with screen-space ambient occlusion (contact shadows under cars, in corners and along kerbs; desktop only), FXAA on top of MSAA, multi-level bloom, filmic (ACES) tone mapping, a colour grade per city (warm haze in LA, teal and pink in Miami, cool steel in Chicago, golden neutral in New York; blue shadows and sodium highlights at night), slight chromatic aberration, grain and a vignette.
+- **Shadows** follow the view: the sun's shadow map is centred ahead of the car and snapped to whole texels, so edges stay sharp and don't crawl.
+- **Atmosphere:** height fog that is thicker in low ground and thinner toward tower tops, aerial perspective that tints the distance toward the horizon, and a warm glow in the haze toward the sun.
+- **Sky:** procedural clouds lit by the sun, a bright band at the horizon, a halo around the sun, a moon and stars.
 - **Water:** a reflective ocean and bay.
-- **Weather:** rain with wet roads.
+- **Weather (I):** auto (by season), clear, rain, thunderstorm or fog. Wet roads darken and turn glossy, puddles form and ripple with raindrops, and streetlights, neon, headlights and tail lights streak across the wet asphalt. Thunderstorms bring lightning flashes, rolling thunder a few seconds later, heavier rain and wind. Fog banks roll in off the coast on LA and Miami mornings.
 - **Night:** lit windows and shop fronts, neon, and streetlights that light the road.
 - **Foliage** sways in the wind.
 
@@ -118,6 +123,7 @@ Press **X** to switch looks: **Cinematic** (default), **Poster** or **Riso**.
 | C | Camera: chase, driver, cinematic |
 | Z / Shift+Z | Next season / cycle seasons |
 | T / Y | Time of day / day cycle |
+| I | Weather: auto, clear, rain, thunderstorm, fog |
 | X | Look |
 | F | Photo mode (Enter saves a PNG) |
 | L / J | Headlights / horn |

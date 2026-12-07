@@ -216,3 +216,16 @@ body.ready #start { bottom: calc(10vh + 196px); }
   text-shadow: 0 4px 30px rgba(0, 0, 0, .5); transition: opacity .5s; pointer-events: none; }
 body.region-chi #title .sky { background: linear-gradient(180deg, #0c1624 0%, #1e3450 42%, #5a7a9a 72%, #d8b48a 100%); }
 body.region-ny #title .sky { background: linear-gradient(180deg, #120f1a 0%, #2a2238 40%, #8a5a4a 72%, #f0b25a 100%); }
+
+/* ---------- features: hidden-spot counter, district card ---------- */
+#spots { margin-top: var(--s1); font-size: 13px; font-weight: 700; letter-spacing: .04em; color: #f6a8ea; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+#spots[hidden] { display: none; }
+#dcard { position: fixed; top: var(--s3); left: 50%; transform: translate(-50%, -140%); min-width: 240px; max-width: min(420px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 18px 14px; border-radius: 14px; background: var(--panel); border-left: 4px solid var(--accent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); pointer-events: none;
+  transition: transform .55s cubic-bezier(.2, .9, .25, 1.15), opacity .4s; opacity: 0; }
+#dcard.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
+#dcard small { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+#dcard b { font-size: 22px; font-weight: 800; font-stretch: 112%; line-height: 1.1; }
+#dcard span { font-size: 13px; color: var(--fg-dim); }
+body.touch #dcard { top: max(64px, env(safe-area-inset-top)); }

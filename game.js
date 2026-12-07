@@ -5,6 +5,11 @@ import * as THREE from 'three';
 import { createWorld, mulberry32, makeNoise2D, clamp, lerp, smooth, sstep, wrapAngle, K } from './world.js';
 import { createGen, SIGN_WORDS, STREET_NAMES_BY_REGION } from './gen.js';
 import { createCars, CARS, PAINT_SWATCHES } from './cars.js';
+import * as TC from './traffic-cars.js';
+import * as CT from './city-textures.js';
+import * as POST from './post.js';
+import * as FX from './features.js';
+POST.patchAtmosphere(THREE); // before any material compiles: height fog, sun inscatter, aerial perspective
 
 // ---------------------------------------------------------------------------
 // Params & quality
@@ -81,50 +86,10 @@ const compU = {
   shadowTint: { value: new THREE.Color(0.18, 0.2, 0.32) }, hiTint: { value: new THREE.Color(1.0, 0.96, 0.9) }, ink: { value: new THREE.Color(0.1, 0.08, 0.14) },
   paper: { value: new THREE.Color(1.0, 0.96, 0.9) },
 };
-const compMat = fsMat(compU, `
-  uniform sampler2D tColor, tDepth, tBloom; uniform vec2 res; uniform float near, far, time, look, pr, exposure, bloom, sat, contrast;
-  uniform vec3 shadowTint, hiTint, ink, paper; varying vec2 vUv;
-  float lin(vec2 uv){ float z = texture2D(tDepth, uv).x * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }
-  float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-  float bayer(vec2 p){ vec2 q = mod(floor(p), 4.0); int i = int(q.x + q.y * 4.0);
-    float m[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.); return (m[i] + 0.5) / 16.0; }
-  vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-  vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
-  void main(){
-    vec2 px = 1.0 / res, q = vUv - 0.5;
-    vec3 c;
-    if (look < 0.5) { // subtle lens chromatic aberration toward the edges
-      vec2 o = q * dot(q, q) * 0.012;
-      c = vec3(texture2D(tColor, vUv - o).r, texture2D(tColor, vUv).g, texture2D(tColor, vUv + o).b);
-    } else c = texture2D(tColor, vUv).rgb;
-    c += texture2D(tBloom, vUv).rgb * bloom;
-    if (look > 0.5) { // ink outlines from depth discontinuities
-      float d = lin(vUv), o = max(1.0, pr * 0.8);
-      float lap = abs(lin(vUv - vec2(px.x * o, 0.0)) + lin(vUv + vec2(px.x * o, 0.0)) - 2.0 * d)
-                + abs(lin(vUv + vec2(0.0, px.y * o)) + lin(vUv - vec2(0.0, px.y * o)) - 2.0 * d);
-      float edge = smoothstep(0.025, 0.08, lap / d) * (1.0 - smoothstep(70.0, 260.0, d));
-      c = mix(c, ink * 0.3, edge * 0.85);
-    }
-    c = aces(c * exposure);
-    c = toSRGB(c);
-    float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(L), c, sat);
-    c = (c - 0.5) * contrast + 0.5;
-    c = mix(c, c * shadowTint * 2.2, (1.0 - smoothstep(0.0, 0.45, L)) * 0.22);
-    c = mix(c, c * hiTint, smoothstep(0.5, 1.0, L) * 0.4);
-    if (look > 0.5 && look < 1.5) c = floor(c * 7.0 + hash(gl_FragCoord.xy) * 0.6 + 0.2) / 7.0; // poster: few tones per channel
-    if (look > 1.5) { // riso print
-      c = floor(c * 5.0 + bayer(gl_FragCoord.xy / max(1.0, floor(pr)))) / 5.0;
-      vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * gl_FragCoord.xy / (5.0 * pr);
-      float L2 = dot(c, vec3(0.299, 0.587, 0.114)), r = sqrt(clamp(1.0 - L2, 0.0, 1.0)) * 0.55;
-      float m = 1.0 - smoothstep(r - 0.08, r + 0.08, length(fract(hp) - 0.5));
-      c = mix(c, c * toSRGB(ink) * 1.6, m * 0.45 * (1.0 - smoothstep(0.25, 0.7, L2)));
-      c *= paper;
-    }
-    c += (hash(gl_FragCoord.xy + fract(time) * 97.0) - 0.5) * (look > 1.5 ? 0.09 : 0.03);
-    c *= 1.0 - dot(q, q) * (look > 0.5 ? 0.55 : 0.42);
-    gl_FragColor = vec4(c, 1.0);
-  }`);
+Object.assign(compU, POST.compositeUniforms(THREE));
+const compMat = fsMat(compU, POST.compositeFrag({ mobile: MOBILE }));
+const AO = MOBILE ? null : POST.createAO(THREE, fsMat);
+if (AO) { compU.tAO.value = AO.texture; compU.aoOn.value = 1; }
 const fsScene = new THREE.Scene(), fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const fsQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compMat);
 fsQuad.frustumCulled = false;
@@ -161,6 +126,7 @@ function resize() {
   for (let i = 0; i < bloomDown.length; i++) bloomDown[i].setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1)));
   for (let i = 0; i < bloomUp.length; i++) bloomUp[i].setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1)));
   compU.res.value.set(w, h); compU.pr.value = pr;
+  if (AO) AO.resize(w, h);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 resize();
@@ -172,8 +138,9 @@ const sun = new THREE.DirectionalLight(0xffffff, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(QUALITY.shadow, QUALITY.shadow);
 Object.assign(sun.shadow.camera, { left: -65, right: 65, top: 65, bottom: -65, near: 1, far: 800 });
-sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.35;
+sun.shadow.bias = -0.0002; sun.shadow.normalBias = MOBILE ? 0.3 : 0.12;
 scene.add(sun, sun.target);
+const shC = new THREE.Vector3(), shL = new THREE.Vector3(), shU = new THREE.Vector3(), shRt = new THREE.Vector3(), shUp = new THREE.Vector3();
 const hemi = new THREE.HemisphereLight(0xbcd0ff, 0x4a4030, 0.25);
 scene.add(hemi);
 
@@ -196,6 +163,8 @@ const skyMat = new THREE.ShaderMaterial({
       vec3 c = mix(hor, zen, pow(clamp(h, 0.0, 1.0), 0.45));
       float mu = dot(d, sunDir);
       c += sunCol * (pow(max(mu, 0.0), 6.0) * 0.16 + pow(max(mu, 0.0), 60.0) * 0.5) * day * (1.0 - cover * 0.5);
+      c = mix(c, hor * 1.12 + sunCol * pow(max(mu, 0.0), 3.0) * 0.12 * day, pow(1.0 - clamp(h, 0.0, 1.0), 10.0) * 0.55 * (1.0 - night * 0.6)); // Rayleigh-ish bright band at the horizon
+      c += sunCol * pow(max(mu, 0.0), 900.0) * 1.6 * day * (1.0 - cover * 0.7); // tight halo around the disc
       c += sunCol * smoothstep(1.0 - sunSize, 1.0 - sunSize * 0.55, mu) * 24.0 * day * (1.0 - cover * 0.8);
       float mm = dot(d, moonDir);
       c += vec3(0.9, 0.92, 1.0) * smoothstep(0.99955, 0.9997, mm) * 4.0 * night + vec3(0.2, 0.25, 0.4) * pow(max(mm, 0.0), 30.0) * 0.4 * night;
@@ -519,7 +488,7 @@ const billboardTex = canvasTex(1024, 1024, (g, W) => {
 // ---------------------------------------------------------------------------
 const seasonU = {
   uSeason: { value: new THREE.Vector4(0, 1, 0, 0) }, uCA: { value: CA ? 1 : 0 }, uWet: { value: 0 }, uTime: { value: 0 },
-  uWind: { value: 1 }, uHoliday: { value: 0 },
+  uWind: { value: 1 }, uHoliday: { value: 0 }, uNight: { value: 0 }, uRain: { value: 0 }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
 };
 function seasonize(mat, sway) {
   mat.onBeforeCompile = (sh) => {
@@ -622,9 +591,12 @@ function shopTexture() {
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4;
   return t;
 }
-const shopTex = shopTexture();
+let shopTex = null;
+try { shopTex = CT.shopTexture ? CT.shopTexture(THREE, REGION_ID) : null; } catch (e) { console.warn('shopTexture failed', e); }
+shopTex = shopTex || shopTexture();
 const std = (o) => new THREE.MeshStandardMaterial(o);
-const FAC = { deco: facadeTextures('deco'), condo: facadeTextures('condo'), tower: facadeTextures('tower'), house: facadeTextures('house'), brick: facadeTextures('brick') };
+const facTex = (style) => { let t = null; try { t = CT.facadeTextures ? CT.facadeTextures(THREE, style, REGION_ID) : null; } catch (e) { console.warn('facadeTextures failed', e); } return t || facadeTextures(style); };
+const FAC = { deco: facTex('deco'), condo: facTex('condo'), tower: facTex('tower'), house: facTex('house'), brick: facTex('brick') };
 const facadeMat = (t, metal = 0) => std({ map: t.map, roughnessMap: t.rough, emissiveMap: t.lit, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true, roughness: 1, metalness: metal });
 const MATS = {
   terrain: seasonize(std({ vertexColors: true, roughness: 0.95 }), false),
@@ -646,8 +618,10 @@ const MATS = {
   chrome: std({ vertexColors: true, metalness: 1, roughness: 0.07 }), // polished steel: the Bean, the Disney Hall sails, the Chrysler crown
   metal: std({ vertexColors: true, metalness: 0.75, roughness: 0.38 }),
 };
+POST.wetRoad(MATS.road, seasonU, 'road'); POST.wetRoad(MATS.road2, seasonU, 'road'); POST.wetRoad(MATS.paint, seasonU, 'paint'); POST.wetRoad(MATS.sidewalk, seasonU, 'walk');
 const NO_SHADOW = new Set(['neon', 'sign', 'paint', 'road', 'road2', 'sidewalk', 'rail', 'pool', 'streetsign', 'billboard']);
 const FACADES = [MATS.facade_deco, MATS.facade_condo, MATS.facade_tower, MATS.facade_house, MATS.facade_brick];
+if (CT.patchFacadeMaterial && !MOBILE) for (const m of FACADES) { try { CT.patchFacadeMaterial(THREE, m, seasonU); } catch (e) { console.warn('patchFacadeMaterial failed', e); } }
 
 // ---------------------------------------------------------------------------
 // World streaming: requests go to the worker, results become meshes
@@ -832,18 +806,23 @@ let WB = 2.8;
 const TRAFFIC_COLORS = NY ? [0xf2b705, 0x2b2d33, 0xf2b705, 0xf4efe4, 0xf2b705, 0xb8bcc4, 0xf2b705, 0x1a2a4a] // yellow cabs
   : [0xf2c45a, 0x7fd1c7, 0xf4efe4, 0x8fb2f0, 0xe0533a, 0x2b2d33, 0xb8bcc4, 0x5a7a4a, 0xb0090f, 0x1f6fff];
 const traffic = [];
-const makeTrafficCar = (_, i) => {
-  const paint = new THREE.MeshPhysicalMaterial({ color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length], metalness: 0.45, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.08 });
-  const specs = CARS.filter((c) => !c.model);
-  const rig = carsLib.buildProcedural(specs[(i + 1) % specs.length], { lod: true, paint });
-  rig.car.remove(rig.beam, rig.beam.target);
+const makeTrafficCar = (i, pool) => {
+  let rig = null;
+  try { rig = TC.buildNpcCar ? TC.buildNpcCar(carsLib, THREE, i, { region: REGION_ID, pool, seed: SEED }) : null; } catch (e) { console.warn('buildNpcCar failed', e); }
+  if (!rig) {
+    const paint = new THREE.MeshPhysicalMaterial({ color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length], metalness: 0.45, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.08 });
+    const specs = CARS.filter((c) => !c.model);
+    rig = carsLib.buildProcedural(specs[(i + 1) % specs.length], { lod: true, paint });
+  }
+  if (rig.beam && rig.beam.parent) rig.car.remove(rig.beam, rig.beam.target);
+  rig.car.userData.rig = rig;
   rig.car.userData.half = carHalf(rig);
   rig.car.rotation.order = 'YXZ';
   rig.car.visible = false; scene.add(rig.car);
   return rig.car;
 };
-const trafficPool = Array.from({ length: MOBILE ? 12 : 18 }, makeTrafficCar);
-const gridPool = Array.from({ length: MOBILE ? 8 : 24 }, (_, i) => makeTrafficCar(_, i + 3));
+const trafficPool = Array.from({ length: MOBILE ? 12 : 18 }, (_, i) => makeTrafficCar(i, 'traffic'));
+const gridPool = Array.from({ length: MOBILE ? 8 : 24 }, (_, i) => makeTrafficCar(i + 3, 'grid'));
 const trafficRng = mulberry32(SEED ^ 0x7a1);
 
 // ---------------------------------------------------------------------------
@@ -1202,8 +1181,9 @@ function playerHit(j) {
 // NPCs are drawn at the same interpolated time as the player; pitch and roll follow the ground under the box
 const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4();
 let npcFrame = 0;
-function renderNpcs(a) {
-  npcFrame++;
+let npcDt = 0;
+function renderNpcs(a, dt = 0) {
+  npcFrame++; npcDt = dt;
   const list = allNpcs();
   for (let i = 0; i < list.length; i++) {
     const o = list[i], M = o.mesh;
@@ -1218,6 +1198,7 @@ function renderNpcs(a) {
     } else o.gy = lerp(o.gy, groundAt(x, z), 0.5);
     M.position.set(x, o.gy + 0.02, z);
     M.rotation.set(o.pitch, h, o.roll, 'YXZ');
+    if (TC.updateNpcLights) TC.updateNpcLights(M, o, npcDt);
   }
 }
 function inView(x, z) {
@@ -1630,6 +1611,15 @@ const chase = { on: false, cops: [], escape: 0, busted: 0, spawnT: 0, slowmo: 0 
 const copPaint = new THREE.MeshPhysicalMaterial({ color: 0x14161a, metalness: 0.4, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
 const copRed = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 0.3, 0.2) }), copBlue = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.8, 7) });
 const copPool = Array.from({ length: 4 }, () => {
+  if (TC.buildPolice) {
+    try {
+      const rig = TC.buildPolice(carsLib, THREE);
+      if (rig.beam && rig.beam.parent) rig.car.remove(rig.beam, rig.beam.target);
+      rig.car.userData.half = carHalf(rig); rig.car.rotation.order = 'YXZ'; rig.car.userData.rig = rig;
+      rig.car.visible = false; scene.add(rig.car);
+      if (rig.red && rig.blue) return { mesh: rig.car, red: rig.red, blue: rig.blue };
+    } catch (e) { console.warn('buildPolice failed', e); }
+  }
   const rig = carsLib.buildProcedural(CARS.find((c) => c.id === 'gran'), { lod: true, paint: copPaint });
   rig.car.remove(rig.beam, rig.beam.target);
   rig.car.userData.half = carHalf(rig); rig.car.rotation.order = 'YXZ';
@@ -1755,6 +1745,51 @@ const WEATHER = CA
 const seasonFromDate = () => [3, 3, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3][new Date().getMonth()];
 let seasonIdx = seasonFromDate(), autoSeasons = false, seasonTimer = 0, weatherOverride = null, headlights = 'auto';
 let cover = WEATHER[seasonIdx].cover, rain = 0;
+// ---- F3 weather events: thunderstorms (lightning, thunder, wind) and rolling fog banks
+const WEATHER_MODES = ['auto', 'clear', 'rain', 'storm', 'fog'];
+let weatherMode = 0;
+const storm = { k: 0, flash: 0, next: 4, env: [], thunder: [], on: false }, fogBank = { k: 0 };
+const stormRng = mulberry32(SEED ^ 0x570a);
+function thunder(gain) {
+  if (!audio.ctx || !audio.on) return;
+  const ctx = audio.ctx, t = ctx.currentTime, len = Math.floor(ctx.sampleRate * 3.5), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  let lp = 0; for (let i = 0; i < len; i++) { lp += 0.06 * ((Math.random() * 2 - 1) - lp); d[i] = lp * 6 * Math.pow(1 - i / len, 1.6) * (0.6 + 0.4 * Math.sin(i / ctx.sampleRate * 9)); }
+  const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = buf; f.type = 'lowpass'; f.frequency.value = 260; g.gain.value = 0.5 * gain;
+  src.connect(f); f.connect(g); g.connect(audio.master); src.start(t);
+}
+function updateWeatherEvents(dt, wx, shower) {
+  const wm = WEATHER_MODES[weatherMode];
+  const cycle = Math.floor(simT / 180), roll = (Math.sin(cycle * 12.9898 + SEED * 0.001) * 43758.5453) % 1;
+  storm.on = wm === 'storm' || (wm === 'auto' && weatherOverride === null && wx.rain > 0.4 && shower > 0 && Math.abs(roll) < 0.45);
+  storm.k += ((storm.on ? 1 : 0) - storm.k) * (1 - Math.exp(-dt * 0.4));
+  // lightning: a double flicker, then thunder after the light (≈ 340 m/s from a strike 0.3–2 km away)
+  storm.flash = 0;
+  if (storm.k > 0.6 && dt > 0) {
+    storm.next -= dt;
+    if (storm.next <= 0) {
+      storm.next = 5 + stormRng() * 12;
+      const dist = 300 + stormRng() * 1700;
+      storm.env.push(0); storm.thunder.push([dist / 340, 1.3 - dist / 2000]);
+    }
+  }
+  for (let i = storm.env.length - 1; i >= 0; i--) {
+    const t = storm.env[i] += dt;
+    storm.flash = Math.max(storm.flash, t < 0.08 ? 1 : t < 0.16 ? 0.25 : t < 0.26 ? 0.8 : Math.max(0, 1 - (t - 0.26) / 0.35) * 0.5);
+    if (t > 0.7) storm.env.splice(i, 1);
+  }
+  for (let i = storm.thunder.length - 1; i >= 0; i--) { storm.thunder[i][0] -= dt; if (storm.thunder[i][0] <= 0) { thunder(storm.thunder[i][1]); storm.thunder.splice(i, 1); } }
+  // fog banks: rolling in on the coast in the morning (LA, Miami), or always in fog mode
+  const morning = sstep(0.22, 0.27, timeOfDay) * sstep(0.4, 0.33, timeOfDay);
+  const coast = CA || REGION_ID === 'sf' ? 1 : 0.35;
+  const fogT = wm === 'fog' ? 0.75 + 0.25 * Math.sin(simT / 23) : wm === 'auto' ? morning * coast * clamp(0.5 + 0.6 * Math.sin(simT / 40 + 0.7), 0, 1) * 0.8 : 0;
+  fogBank.k += (fogT - fogBank.k) * (1 - Math.exp(-dt * 0.25));
+}
+function setWeatherMode(i, announce = true) {
+  weatherMode = ((i % WEATHER_MODES.length) + WEATHER_MODES.length) % WEATHER_MODES.length;
+  if (announce) toast('weather · ' + WEATHER_MODES[weatherMode]);
+  const b = btn('weather'); if (b) b.querySelector('.v').textContent = WEATHER_MODES[weatherMode];
+}
 const sunDir = new THREE.Vector3(), tmpV = new THREE.Vector3(), tmpC = new THREE.Color(), tmpC2 = new THREE.Color();
 const KEYS = [
   { e: -0.35, zen: 0x040814, hor: 0x161e34, sun: 0x9fb4ff, sunI: 0.35, env: 0.35, exp: 1.05, cl: 0x2a3350, cs: 0x0e1426, water: 0x0a1a28, ridge: 0x0c1220, fog: 0x121a2c },
@@ -1793,13 +1828,18 @@ function updateSky(dt) {
   seasonU.uSeason.value.lerp(seasonTarget, 1 - Math.exp(-dt * 1.2));
   const wx = WEATHER[seasonIdx];
   const shower = (Math.sin(simT / 70) + Math.sin(simT / 37 + 1.3)) > 0.2 ? 1 : 0;
-  const rainT = weatherOverride === null ? wx.rain * shower : weatherOverride;
+  const wm = WEATHER_MODES[weatherMode];
+  let rainT = weatherOverride !== null ? weatherOverride : wm === 'auto' ? wx.rain * shower : wm === 'rain' ? 0.75 : wm === 'storm' ? 1 : 0;
+  updateWeatherEvents(dt, wx, shower);
+  rainT = Math.max(rainT, storm.k);
   rain += (rainT - rain) * (1 - Math.exp(-dt * 0.35));
-  cover += (Math.min(1, wx.cover + rain * 0.45) - cover) * (1 - Math.exp(-dt * 0.3));
+  cover += (Math.min(1, (wm === 'clear' ? 0.08 : wm === 'fog' ? 0.55 : wx.cover) + rain * 0.45 + storm.k * 0.3) - cover) * (1 - Math.exp(-dt * 0.3));
   const Ws = seasonU.uSeason.value;
   seasonU.uWet.value = clamp(rain * 1.4, 0, 1);
+  seasonU.uNight.value = night; seasonU.uRain.value = rain; seasonU.uSunDir.value.copy(sunDir);
+  if (TC.setNpcNight) TC.setNpcNight(Math.max(night, rain * 0.4));
   seasonU.uHoliday.value = Ws.w * night * (SF ? 1 : 0.5);
-  seasonU.uWind.value = 0.8 + rain * 1.6 + (SF ? Ws.z * 0.8 : 0);
+  seasonU.uWind.value = 0.8 + rain * 1.6 + (SF ? Ws.z * 0.8 : 0) + storm.k * 1.4;
   const gloom = 1 - rain * 0.5;
   skyU.zen.value.copy(PAL.zen).lerp(tmpC.setRGB(0.32, 0.36, 0.42), rain * 0.6 * (1 - night));
   skyU.hor.value.copy(PAL.hor).lerp(tmpC.setRGB(0.5, 0.53, 0.58), rain * 0.55 * (1 - night));
@@ -1812,11 +1852,23 @@ function updateSky(dt) {
   stars.material.opacity = night * (1 - cover) * 0.95;
   const lightDir = elev > -0.06 ? sunDir : tmpV.copy(skyU.moonDir.value);
   sun.color.copy(PAL.sun); sun.intensity = PAL.sunI * (1 - cover * 0.55) * gloom;
-  sun.position.set(R.x + lightDir.x * 300, R.y + Math.max(lightDir.y, 0.12) * 300, R.z + lightDir.z * 300);
-  sun.target.position.set(R.x, R.y, R.z);
+  // the shadow map is centred ~25 m ahead of the car (where the eye looks) and snapped to whole texels
+  // in light space, so shadow edges do not crawl as the car moves
+  const ahead = 25 * clamp(car.v / 12, 0.3, 1);
+  shC.set(R.x + Math.sin(R.h) * ahead, R.y, R.z + Math.cos(R.h) * ahead);
+  shL.set(lightDir.x, Math.max(lightDir.y, 0.12), lightDir.z).normalize();
+  shU.set(0, 1, 0); if (Math.abs(shL.y) > 0.99) shU.set(1, 0, 0);
+  shRt.crossVectors(shU, shL).normalize(); shUp.crossVectors(shL, shRt);
+  const texel = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x;
+  const a1 = Math.round(shC.dot(shRt) / texel) * texel - shC.dot(shRt), a2 = Math.round(shC.dot(shUp) / texel) * texel - shC.dot(shUp);
+  shC.addScaledVector(shRt, a1).addScaledVector(shUp, a2);
+  sun.position.copy(shC).addScaledVector(shL, 300);
+  sun.target.position.copy(shC);
   hemi.color.copy(PAL.zen).lerp(tmpC.setRGB(1, 0.96, 0.9), 0.45); hemi.groundColor.copy(PAL.sun).multiplyScalar(0.35).lerp(tmpC.setRGB(0.42, 0.38, 0.33), 0.5); hemi.intensity = lerp(0.6, 0.2, night) + night * 0.35; // sky plus warm bounce off sunlit streets
   scene.fog.color.copy(PAL.fog).lerp(tmpC.setRGB(0.48, 0.5, 0.54), rain * 0.6 * (1 - night));
-  scene.fog.near = 120 * (1 - rain * 0.6); scene.fog.far = (VIEW_M - 10) * (1 - rain * 0.35);
+  const fb = fogBank.k;
+  scene.fog.color.lerp(tmpC.copy(PAL.fog).lerp(tmpC2.setRGB(0.78, 0.8, 0.82), 0.5 * (1 - night)), fb * 0.7);
+  scene.fog.near = 120 * (1 - rain * 0.6) * (1 - fb * 0.95); scene.fog.far = (VIEW_M - 10) * (1 - rain * 0.35) * (1 - fb * 0.78);
   horizonU.hor.value.copy(scene.fog.color); horizonU.ridge.value.copy(PAL.ridge).lerp(scene.fog.color, rain * 0.5);
   horizonU.night.value = night; horizonU.snow.value = Ws.w;
   waterMat.color.copy(PAL.water); waterMat.normalMap.offset.set(simT * 0.003, simT * 0.002);
@@ -1828,13 +1880,13 @@ function updateSky(dt) {
   MATS.neon.color.setScalar(lerp(1.3, 2.6, nightGlow));
   MATS.sign.color.setScalar(lerp(0.8, 1.8, nightGlow));
   MATS.pool.emissiveIntensity = 0.15 + night * 1.2;
-  MATS.road.roughness = lerp(0.88, 0.22, seasonU.uWet.value);
-  MATS.sidewalk.roughness = lerp(0.9, 0.35, seasonU.uWet.value);
   const headOn = headlights === 'on' || (headlights === 'auto' && nightGlow > 0.25);
   player.beam.intensity = headOn ? 120 : 0;
   VM.head.emissiveIntensity = headOn ? 3 : 0.3;
   VM.tail.emissiveIntensity = brake > 0.05 || input.hand ? 6 : headOn ? 2.2 : 1.0;
-  compU.exposure.value = PAL.exp * (1 + rain * 0.15);
+  compU.exposure.value = PAL.exp * (1 + rain * 0.15) * (1 + storm.flash * 2.2);
+  if (storm.flash > 0.01) { skyU.zen.value.lerp(tmpC.setRGB(0.75, 0.78, 0.95), storm.flash * 0.8); skyU.hor.value.lerp(tmpC.setRGB(0.85, 0.85, 1.0), storm.flash * 0.7); skyU.cloudLit.value.lerp(tmpC.setRGB(1.2, 1.2, 1.4), storm.flash); hemi.intensity += storm.flash * 2.5; }
+  POST.gradeFor(REGION_ID, night, rain, compU);
   compU.bloom.value = lerp(0.3, 0.55, nightGlow);
   compU.shadowTint.value.copy(PAL.zen).lerp(tmpC.setRGB(0.21, 0.21, 0.22), lerp(0.88, 0.45, night)).convertLinearToSRGB();
   compU.hiTint.value.setRGB(1, 1, 1).lerp(tmpC2.copy(PAL.sun).convertLinearToSRGB(), 0.35 * (1 - night));
@@ -2436,6 +2488,7 @@ function drawMap() {
   blitTiles(g, R.x, R.z, scale, Rm * 1.42, Rm * 1.42, z, 1e5);
   const P = (x, zz) => [-(x - R.x) * scale, -(zz - R.z) * scale], R2 = (range * 1.5) ** 2;
   drawBoulevard(g, P, scale, R.x, R.z, R2, range * 4);
+  FXs.drawRoute(g, P, 3);
   drawNpcDots(g, P, R.x, R.z, R2);
   drawLandmarks(g, P, scale, R.x, R.z, R2, false, null);
   g.restore();
@@ -2555,6 +2608,7 @@ function drawBigMap() {
   g.restore();
   const P = (x, zz) => [Wc / 2 - (x - cx) * s, Hc / 2 - (zz - cz) * s], R2 = ((Math.hypot(Wc, Hc) / 2 + 40) / s) ** 2;
   drawBoulevard(g, P, s, cx, cz, R2);
+  FXs.drawRoute(g, P, 4); FXs.drawSpots(g, P, s);
   if (s >= 0.25) drawNpcDots(g, P, cx, cz, R2);
   const occ = makeOcc(Wc, Hc), F = bmFree(), barY = F.y1;
   // no labels under the UI: the info panel, the button bar, the compass, the scale bar and the legend
@@ -2752,6 +2806,7 @@ function goToLandmark(L) { // stop in the outer lane in front of it
 }
 function setWaypoint(x, z, label) {
   waypoint = x === null ? null : { x, z, label: label || null };
+  FXs.setDest(waypoint ? x : null, z, { x: R.x, z: R.z });
   beacon.visible = !!waypoint;
   if (waypoint) { beacon.position.set(x, groundAt(x, z), z); toast(label ? 'Destination · ' + label : 'Destination set'); }
   $('wp').hidden = !waypoint;
@@ -2957,7 +3012,7 @@ ui.buttons.addEventListener('click', (e) => {
   e.stopPropagation();
   ({ chase: () => { setMenu(false); setChase(!chase.on); }, resume: () => setMenu(false), auto: () => setAuto(!autoDrive), cam: () => setCam(camMode + 1), time: nextTime, look: () => setLook(settings.look + 1), season: () => setSeason(seasonIdx + 1),
      photo: () => { setMenu(false); setPhoto(true); }, radio: () => setRadio(!radio.on), sound: () => setSound(!audio.on), map: () => { setMenu(false); setBigMap(true); }, minimap: () => setMap(!settings.map),
-     reset: () => { setMenu(false); toast(returnToRoad()); }, garage: () => { setMenu(false); setGarage(true); }, region: () => gotoRegion(nextRegion()), new: newRoad, help: toggleHelp })[a]();
+     reset: () => { setMenu(false); toast(returnToRoad()); }, garage: () => { setMenu(false); setGarage(true); }, region: () => gotoRegion(nextRegion()), new: newRoad, help: toggleHelp, weather: () => setWeatherMode(weatherMode + 1) })[a]();
   e.target.blur();
 });
 ui.buttons.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -2973,6 +3028,7 @@ if (Number.isInteger(settings.season) && settings.season >= 0 && settings.season
 autoSeasons = !!settings.autoSeasons;
 btn('season').querySelector('.v').textContent = SEASONS[seasonIdx];
 btn('time').querySelector('.v').textContent = PRESET_NAMES[presetIdx];
+setWeatherMode(0, false);
 seasonU.uSeason.value.set(seasonIdx === 0 ? 1 : 0, seasonIdx === 1 ? 1 : 0, seasonIdx === 2 ? 1 : 0, seasonIdx === 3 ? 1 : 0);
 cover = WEATHER[seasonIdx].cover;
 btn('sound').classList.toggle('on', settings.sound); btn('radio').classList.toggle('on', settings.radio); btn('minimap').classList.toggle('on', settings.map);
@@ -3024,6 +3080,7 @@ addEventListener('keydown', (e) => {
     case 'KeyN': newRoad(); break;
     case 'KeyG': gotoRegion(nextRegion()); break;
     case 'KeyP': togglePause(); break;
+    case 'KeyI': setWeatherMode(weatherMode + 1); break;
     case 'Escape': if (menuOpen) setMenu(false); break; // the menu lives on M; Esc only closes it
   }
 });
@@ -3125,10 +3182,25 @@ buildGarage();
   savePrev(); applyCarPose();
 }
 let last = performance.now(), bootFrames = 0, frameEma = 1 / 60, resTimer = 0, loadPct = 0;
+const _hz = new THREE.Vector3();
+// ---- features (GPS route, district cards, hidden spots)
+const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt, mulberry32, SEED, toast: (m) => toast(m),
+  chime() {
+    if (!audio.ctx || !audio.on) return;
+    const t = audio.ctx.currentTime;
+    [784, 988, 1319].forEach((f, i) => { const o = audio.ctx.createOscillator(), g = audio.ctx.createGain(); o.type = 'triangle'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t + i * 0.09); g.gain.linearRampToValueAtTime(0.09, t + i * 0.09 + 0.02); g.gain.setTargetAtTime(0, t + i * 0.09 + 0.08, 0.08);
+      o.connect(g); g.connect(audio.master); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.6); });
+  } });
+const _fxSt = { x: 0, z: 0, y: 0, h: 0, simT: 0, started: false };
 function renderFrame() {
   compU.time.value = simT % 1000; compU.near.value = camera.near; compU.far.value = camera.far;
   renderer.setRenderTarget(rtHDR);
   renderer.render(scene, camera);
+  stats.calls = renderer.info.render.calls; stats.tris = renderer.info.render.triangles;
+  camera.getWorldDirection(_hz); _hz.y = 0;
+  if (_hz.lengthSq() > 1e-6) { _hz.normalize().multiplyScalar(2000).add(camera.position); _hz.project(camera); compU.horizonY.value = clamp(_hz.y * 0.5 + 0.5, -1, 2); }
+  if (AO && compU.aoOn.value > 0.5) AO.render(pass, depthTex, camera);
   compU.tBloom.value = renderBloom().texture;
   pass(compMat, null);
 }
@@ -3207,12 +3279,14 @@ function frame(now) {
     if (ready && !frozen) { gatherFootprints(); updateTraffic(dt); updateGridCars(dt); updateChase(dt); stepPhysics(dt); updatePeds(dt); }
   }
   applyCarPose();
-  renderNpcs(alpha);
+  renderNpcs(alpha, frozen ? 0 : dt);
   updateSky(paused ? 0 : dt);
   updateCamera(paused ? 0 : Math.min(dt, 0.05));
   updateStreetLights();
   if (ready) updateSignals();
   audio.update(frozen ? 0 : car.v, frozen ? 0 : throttle, car.d > ROAD_EDGE + 0.3);
+  if (ready) { _fxSt.x = R.x; _fxSt.z = R.z; _fxSt.y = R.y; _fxSt.h = R.h; _fxSt.simT = simT; _fxSt.started = started && !frozen; FXs.update(frozen ? 0 : dt, _fxSt); }
+  stats.fps = 1 / Math.max(1e-3, frameEma);
   if (started) {
     updateHud(); updateWaypoint();
     if (bigMap.open) updateBigMap(rawDt);
@@ -3240,6 +3314,9 @@ window.__game = {
   drawBigMap, drawMap, cycleMapRange, bakeTile: (z, tx, tz) => bakeTile(z, tx, tz), settings, screenToWorld: (x, y) => screenToWorld(x, y), setWaypoint, goToLandmark, waypoint: () => waypoint, beacon, car, road, chunks, segments, traffic, gridCars, peds, stats, setAuto, SEED, REGION_ID, ROAD_EDGE, world,
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
+  setWeatherMode: (i) => setWeatherMode(i, false), weather: () => ({ mode: WEATHER_MODES[weatherMode], storm: storm.k, flash: storm.flash, fog: fogBank.k, rain }),
+  debug: { renderer, rtHDR, MATS, compU, seasonU },
+  features: FXs, post: () => ({ ao: !!AO && compU.aoOn.value > 0.5, refl: compU.reflOn.value > 0.5, fxaa: compU.fxaa.value > 0.5, horizonY: compU.horizonY.value }),
   state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size, wetTime, simT, y: car.y, mapRange: settings.mapRange }),
 };
 

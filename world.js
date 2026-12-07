@@ -264,7 +264,7 @@ export function createWorld(seed, region) {
     return out;
   }
   const _q = Q();
-  function heightAt(x, z, q = _q) {
+  function heightAt0(x, z, q) { // the ground before the city streets are levelled into it
     const H = baseH(x, z);
     roadQuery(x, z, q);
     if (q.d >= FLAT + BLEND) return H;
@@ -272,12 +272,107 @@ export function createWorld(seed, region) {
     if (q.d <= FLAT) return ry;
     return lerp(ry, H, smooth((q.d - FLAT) / BLEND));
   }
+  // ---- one street surface (B3): every lattice street is levelled across (zero cross-slope) and its
+  // pavement + sidewalks + a short shoulder follow its centreline profile; where two streets meet, a Coons
+  // patch (Px + Pz - node) keeps both centreline profiles exact. Near the boulevard the street is lifted
+  // (as before) so it meets the boulevard's deck flush. The terrain mesh, groundAt, the paved quads and
+  // everything placed on a street all read the same heightAt / streetSurfaceY.
+  const STREET_LIFT = 0.05, SHOULDER = 2.6, SH_BLEND = 9;
+  let streetsReady = false;
+  const profMemo = new Map(), _pq = Q();
+  function profileAt(axis, idx, t) { // centreline height of line (axis, idx) at t (z for an x-line, x for a z-line), 2 m samples
+    const f = Math.floor(t / 2), u = t / 2 - f;
+    const a = profS(axis, idx, f);
+    return u < 1e-9 ? a : a + (profS(axis, idx, f + 1) - a) * u;
+  }
+  const profKey = (axis, idx, f) => ((f + 2097152) * 16384 + (idx + 8192)) * 2 + axis;
+  const profCacheOK = (z) => road.nFinal > 0 && z + 100 < road.zs[road.nFinal - 1]; // only where the road near here is final (both threads grow it lazily)
+  function profS(axis, idx, f) {
+    const key = profKey(axis, idx, f);
+    let v = profMemo.get(key);
+    if (v !== undefined) return v;
+    const c = idx * CHUNK, t = f * 2, x = axis ? t : c, z = axis ? c : t;
+    v = heightAt0(x, z, _pq);
+    if (profCacheOK(z)) { if (profMemo.size > 400000) profMemo.clear(); profMemo.set(key, v); }
+    return v;
+  }
+  const seedProf = (axis, idx, t, z, v) => { // a ground sample exactly on a line at an even coordinate is a profile sample
+    const f = t / 2;
+    if (f !== Math.floor(f) || !profCacheOK(z)) return;
+    const key = profKey(axis, idx, f);
+    if (!profMemo.has(key)) { if (profMemo.size > 400000) profMemo.clear(); profMemo.set(key, v); }
+  };
+  // half-width of street edge (kind, i, j), 0 when there is no street (one memo lookup on the hot path)
+  const halfMemo = new Map();
+  function edgeHalf(kind, i, j) {
+    const key = ekey(kind, i, j);
+    let v = halfMemo.get(key);
+    if (v === undefined) { v = edgeOn(kind, i, j) ? edgeInfo(kind, i, j).half : 0; if (halfMemo.size > 200000) halfMemo.clear(); halfMemo.set(key, v); }
+    return v;
+  }
+  // the half-width of line (axis, idx)'s street at along-coordinate t (or of the next edge within `reach` of a node), 0 if none
+  function lineHalfAt(axis, idx, t, reach) {
+    const k = Math.floor(t / CHUNK);
+    let h = axis ? edgeHalf(1, k, idx) : edgeHalf(0, idx, k);
+    if (h) return h;
+    const r = t - k * CHUNK;
+    if (r < reach && (h = axis ? edgeHalf(1, k - 1, idx) : edgeHalf(0, idx, k - 1))) return h;
+    if (CHUNK - r < reach && (h = axis ? edgeHalf(1, k + 1, idx) : edgeHalf(0, idx, k + 1))) return h;
+    return 0;
+  }
+  function heightAt(x, z, q = _q) {
+    const H0 = heightAt0(x, z, q);
+    q.street = 0;
+    if (!streetsReady) return H0;
+    const i = Math.round(x / CHUNK), j = Math.round(z / CHUNK), dx = Math.abs(x - i * CHUNK), dz = Math.abs(z - j * CHUNK);
+    if (dx === 0) seedProf(0, i, z, z, H0);
+    if (dz === 0) seedProf(1, j, x, z, H0);
+    let a = 0, b = 0;
+    if (dx < 9.4 + SHOULDER + SH_BLEND) {
+      let h = lineHalfAt(0, i, z, 16);
+      if (h) {
+        if (h < 9.4) { // within 22 m of a node a narrower x-edge widens to its neighbour's width (gen.js paveEdge)
+          const k = Math.floor(z / CHUNK), r = z - k * CHUNK;
+          if (r < 22) h = Math.max(h, edgeHalf(0, i, k - 1));
+          if (CHUNK - r < 22) h = Math.max(h, edgeHalf(0, i, k + 1));
+        }
+        if (dx < h + SHOULDER + SH_BLEND) { a = dx <= h + SHOULDER ? 1 : 1 - smooth((dx - h - SHOULDER) / SH_BLEND); if (dx < h) q.street = 1; }
+      }
+    }
+    if (dz < 9.4 + SHOULDER + SH_BLEND) {
+      const h = lineHalfAt(1, j, x, 16);
+      if (h && dz < h + SHOULDER + SH_BLEND) { b = dz <= h + SHOULDER ? 1 : 1 - smooth((dz - h - SHOULDER) / SH_BLEND); if (dz < h) q.street = 1; }
+    }
+    if (a === 0 && b === 0) return H0;
+    if (a > 0 && b > 0 && !q.street) { // the paved fillet inside a corner's kerb return (gen.js cityNode, radius 2.6)
+      const hx = lineHalfAt(0, i, z, 16), hz = lineHalfAt(1, j, x, 16);
+      if (dx < hx + 2.6 && dz < hz + 2.6 && Math.hypot(hx + 2.6 - dx, hz + 2.6 - dz) > 2.65) q.street = 1;
+    }
+    const d = q.d, lift = d < FLAT + BLEND ? 0.2 * smooth((FLAT + BLEND - d) / BLEND) : 0; // meet the boulevard flush
+    let T;
+    if (b === 0) T = lerp(H0, profileAt(0, i, z), a);
+    else if (a === 0) T = lerp(H0, profileAt(1, j, x), b);
+    else {
+      const px = profileAt(0, i, z), pz = profileAt(1, j, x), hn = profileAt(0, i, j * CHUNK);
+      T = (1 - a) * (1 - b) * H0 + a * (1 - b) * px + (1 - a) * b * pz + a * b * (px + pz - hn);
+    }
+    return T + lift * Math.max(a, b);
+  }
+  const _ssq = Q();
+  // the paved surface of a city street (or the legacy back streets): a bridge deck, else the levelled ground + 5 cm
+  function streetSurfaceY(x, z) {
+    const b = bridgeAt(x, z);
+    if (b !== null) return b + 0.02;
+    return heightAt(x, z, _ssq) + STREET_LIFT;
+  }
   const intersectionDist = (s) => xingNear(s).d;
   // the boulevard's sidewalk is cut where a cross street meets it (x, z: the point on the sidewalk)
   function xingCut(s, x, z) {
     const xn = xingNear(s);
-    if (xn.d > xingHalf(xn.m) + 0.3) return false;
     const j = road.xj[xn.m];
+    if (j !== -1 && inBox(x, z)) { // in the city: cut exactly where the (possibly angled) cross street's pavement is
+      if (xn.d > 60 || Math.abs(z - j * CHUNK) > edgeInfo(1, Math.floor(x / CHUNK), j).half + 0.3) return false;
+    } else if (xn.d > xingHalf(xn.m) + 0.3) return false;
     return j === -1 || !inBox(x, z) || edgeOn(1, Math.floor(x / CHUNK), j) > 0 || edgeOn(1, Math.floor(x / CHUNK) - 1, j) > 0 || edgeOn(1, Math.floor(x / CHUNK) + 1, j) > 0;
   }
   // Is there a sidewalk + buildings on this side (+1 right / -1 left) of the road here?
@@ -307,6 +402,7 @@ export function createWorld(seed, region) {
     if (d < ROAD_EDGE) return lerp(_gq.y + 0.03, _gq.y - 0.12, (d - ROAD_HALF) / (ROAD_EDGE - ROAD_HALF));
     const b = bridgeAt(x, z);
     if (b !== null) return b + 0.03;
+    if (_gq.street) return h + STREET_LIFT; // on a street's carriageway: exactly the paved surface
     return Math.max(h, WATER - 0.6);
   }
   function roadPoint(s, lat = 0) {
@@ -715,8 +811,20 @@ export function createWorld(seed, region) {
     }
     return false;
   }
-  const inBoxLine = (x, z) => inBox(x, z);
-  const infoAt = (axis, idx, x, z) => (inBoxLine(x, z) ? lineInfo(axis, idx) : LOC4);
+  // a street's profile is decided per 64 m edge, from the edge's midpoint, so a whole edge shares one width
+  // (it used to switch at the box border wherever that fell along the edge)
+  const infoMemo = new Map();
+  function edgeInfo(kind, i, j) {
+    const key = ekey(kind, i, j);
+    let v = infoMemo.get(key);
+    if (v === undefined) {
+      v = inBox(kind ? i * CHUNK + 32 : i * CHUNK, kind ? j * CHUNK : j * CHUNK + 32) ? lineInfo(kind, kind ? j : i) : LOC4;
+      if (infoMemo.size > 200000) infoMemo.clear();
+      infoMemo.set(key, v);
+    }
+    return v;
+  }
+  const infoAt = (axis, idx, x, z) => (axis ? edgeInfo(1, Math.floor(x / CHUNK), idx) : edgeInfo(0, idx, Math.floor(z / CHUNK)));
   function rowHit(x, z, pad = 0) {
     const i = Math.round(x / CHUNK), j = Math.round(z / CHUNK);
     const dx = Math.abs(x - i * CHUNK), dz = Math.abs(z - j * CHUNK);
@@ -965,6 +1073,152 @@ export function createWorld(seed, region) {
   }
 
 
+
+  // ---- F2: a driving route over the street lattice, with the boulevard as a fast street (B3) ----
+  // A* over lattice nodes (edgeOn, bridges included) plus one node per boulevard crossing (xing), joined along
+  // the boulevard and to the two lattice nodes of the crossing z-street. Weighted, deterministic (ties by key).
+  // Returns a polyline [{x, z}, ...] from (x0, z0) to (x1, z1), or null.
+  function route(x0, z0, x1, z1, opts = {}) {
+    const a = nearestStreetPoint(x0, z0), b = nearestStreetPoint(x1, z1);
+    if (!a || !b) return null;
+    const NK = (i, j) => (i + 60000) * 262144 + (j + 60000), RK = (m) => -1 - m;
+    const SPEED = { art: 1.35, loc: 1.0, road: 1.8 }, HW = 0.95 / SPEED.loc;
+    const margin = opts.margin || 900, maxExp = opts.maxExpand || 40000;
+    const bx0 = Math.min(a.x, b.x) - margin, bx1 = Math.max(a.x, b.x) + margin, bz0 = Math.min(a.z, b.z) - margin, bz1 = Math.max(a.z, b.z) + margin;
+    const posOf = (k) => { if (k < 0) { const p = roadPoint(road.xing[-1 - k]); return [p.x, p.z]; } const i = Math.floor(k / 262144) - 60000, j = (k % 262144) - 60000; return [i * CHUNK, j * CHUNK]; };
+    // boulevard crossings inside the window: m -> the lattice nodes either side on its z-line
+    const xingNodes = new Map(), nodeXing = new Map();
+    if (Math.min(a.z, b.z) - margin < CITY.Z1) {
+      ensureXingS(Math.min(bz1, CITY.Z1) + 200);
+      const sA = xingNear(roadPosS(bz0)).m, sB = xingNear(roadPosS(Math.min(bz1, CITY.Z1))).m;
+      for (let m = Math.max(0, sA - 1); m <= sB + 1 && m < road.xing.length; m++) {
+        const j = road.xj[m]; if (j === -1) continue;
+        const p = roadPoint(road.xing[m]), i = Math.floor(p.x / CHUNK);
+        // the lattice nodes either side of the crossing on its z-line that have a street leading on (≤ 70 m away)
+        const ns = [];
+        for (const ii of [i, i + 1]) if (Math.abs(ii * CHUNK - p.x) < 70 && (edgeOn(1, ii, j) || edgeOn(1, ii - 1, j) || edgeOn(0, ii, j) || edgeOn(0, ii, j - 1))) ns.push(NK(ii, j));
+        if (!ns.length) continue;
+        xingNodes.set(m, ns);
+        for (const n of ns) { const l = nodeXing.get(n); if (l) l.push(m); else nodeXing.set(n, [m]); }
+      }
+    }
+    const nbrs = (k, out) => {
+      out.length = 0;
+      if (k < 0) {
+        const m = -1 - k, p = roadPoint(road.xing[m]);
+        for (const m2 of [m - 1, m + 1]) if (xingNodes.has(m2)) out.push(RK(m2), Math.abs(road.xing[m2] - road.xing[m]) / SPEED.road);
+        for (const n of xingNodes.get(m) || []) { const [x, z] = posOf(n); out.push(n, Math.hypot(x - p.x, z - p.z) / SPEED.loc); }
+        return;
+      }
+      const i = Math.floor(k / 262144) - 60000, j = (k % 262144) - 60000;
+      for (const [kind, ei, ej, ni, nj] of [[0, i, j, i, j + 1], [0, i, j - 1, i, j - 1], [1, i, j, i + 1, j], [1, i - 1, j, i - 1, j]]) {
+        const x = ni * CHUNK, z = nj * CHUNK;
+        if (x < bx0 || x > bx1 || z < bz0 || z > bz1 || !edgeOn(kind, ei, ej)) continue;
+        out.push(NK(ni, nj), CHUNK / (edgeInfo(kind, ei, ej).art ? SPEED.art : SPEED.loc));
+      }
+      for (const m of nodeXing.get(k) || []) { const p = roadPoint(road.xing[m]), [x, z] = posOf(k); out.push(RK(m), Math.hypot(x - p.x, z - p.z) / SPEED.loc); }
+    };
+    // the start and goal sit on edges: seed both ends of the start edge, finish from either end of the goal edge
+    const ends = (p) => { const i = Math.floor(p.x / CHUNK), j = Math.floor(p.z / CHUNK), onX = p.h === 0;
+      return onX ? [[NK(Math.round(p.x / CHUNK), j), Math.abs(p.z - j * CHUNK)], [NK(Math.round(p.x / CHUNK), j + 1), Math.abs((j + 1) * CHUNK - p.z)]]
+        : [[NK(i, Math.round(p.z / CHUNK)), Math.abs(p.x - i * CHUNK)], [NK(i + 1, Math.round(p.z / CHUNK)), Math.abs((i + 1) * CHUNK - p.x)]]; };
+    const goal = new Map(ends(b).map(([k, d]) => [k, d / SPEED.loc]));
+    const hOf = (k) => { const [x, z] = posOf(k), dx = Math.abs(x - b.x), dz = Math.abs(z - b.z); return (dx + dz - 0.3 * Math.min(dx, dz)) * HW; }; // ~Manhattan: the lattice has no diagonals
+    const g = new Map(), from = new Map(), heap = [];
+    const push = (k, f) => { heap.push([f, k]); let c = heap.length - 1; while (c > 0) { const pp = (c - 1) >> 1; if (heap[pp][0] < f || (heap[pp][0] === f && heap[pp][1] <= k)) break; heap[c] = heap[pp]; c = pp; } heap[c] = [f, k]; };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { let c = 0; for (;;) { let l = 2 * c + 1, r = l + 1, m = c; const lt = (x, y) => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]); if (l < heap.length && lt(heap[l], m === c ? last : heap[m])) m = l; if (r < heap.length && lt(heap[r], m === c ? last : heap[m])) m = r; if (m === c) break; heap[c] = heap[m]; c = m; } heap[c] = last; } return top; };
+    for (const [k, d] of ends(a)) { const c = d / SPEED.loc; if (!g.has(k) || c < g.get(k)) { g.set(k, c); from.set(k, null); push(k, c + hOf(k)); } }
+    let best = null, bestCost = Infinity, n = 0;
+    const out = [];
+    while (heap.length && n++ < maxExp) {
+      const [f, k] = pop(), gk = g.get(k);
+      if (f - hOf(k) > gk + 1e-9) continue; // stale
+      if (f >= bestCost) break;
+      if (goal.has(k) && gk + goal.get(k) < bestCost) { bestCost = gk + goal.get(k); best = k; }
+      nbrs(k, out);
+      for (let t = 0; t < out.length; t += 2) {
+        const k2 = out[t], c = gk + out[t + 1];
+        if (c < (g.has(k2) ? g.get(k2) : Infinity) - 1e-9) { g.set(k2, c); from.set(k2, k); push(k2, c + hOf(k2)); }
+      }
+    }
+    if (best === null) return null;
+    const keys = []; for (let k = best; k !== null && k !== undefined; k = from.get(k)) keys.push(k);
+    keys.reverse();
+    const pts = [{ x: a.x, z: a.z }];
+    let prev = null;
+    for (const k of keys) {
+      if (k < 0 && prev !== null && prev < 0) { // along the boulevard: follow its curve
+        const s0 = road.xing[-1 - prev], s1 = road.xing[-1 - k], nSeg = Math.max(1, Math.ceil(Math.abs(s1 - s0) / 24));
+        for (let q = 1; q < nSeg; q++) { const p = roadPoint(s0 + ((s1 - s0) * q) / nSeg); pts.push({ x: p.x, z: p.z }); }
+      }
+      const [x, z] = posOf(k); pts.push({ x, z });
+      prev = k;
+    }
+    pts.push({ x: b.x, z: b.z });
+    // drop repeats
+    return pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.5);
+  }
+  function roadPosS(z) { // arc length of the boulevard where it reaches z (z increases along the drive)
+    let lo = 0, hi = road.nFinal - 1;
+    if (hi < 1) return 0;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (road.zs[m] <= z) lo = m; else hi = m; }
+    return lo * STEP;
+  }
+
+  // ---- F5: 24 hidden spots per region (B3): the foot of bridges, park corners, waterfronts, beach street ends,
+  // landmark approaches, downtown back streets. Each on a drivable street (never on a landmark), well apart.
+  let _spots = null;
+  function hiddenSpots() {
+    if (_spots) return _spots;
+    const cands = []; // [category, x, z, hint]
+    const add = (cat, x, z, hint) => cands.push([cat, x, z, hint]);
+    for (const sp of spanList) {
+      const c = sp.idx * CHUNK;
+      for (const [t, end] of [[sp.a - 16, 0], [sp.b + 16, 1]]) { const x = sp.axis ? t : c, z = sp.axis ? c : t; if (inBox(x, z)) add(0, x, z, `at the foot of the ${sp.name} bridge`); void end; }
+    }
+    for (const zn of zones) {
+      if (zn.kind !== 'park') continue;
+      const pts = zn.disc ? [0, 1, 2, 3].map((k) => [zn.disc[0] + Math.cos(k * 1.57 + 0.4) * (zn.disc[2] + 20), zn.disc[1] + Math.sin(k * 1.57 + 0.4) * (zn.disc[2] + 20)])
+        : (() => { const q = zn.rect, l0 = Math.max(q[0], 30), l1 = Math.min(q[1], CITY.LAND - 30), z0 = Math.max(q[2], CITY.Z0 + 30), z1 = Math.min(q[3], CITY.Z1 - 30); return [[l0, z0], [l1, z0], [l0, z1], [l1, z1]]; })();
+      for (const [L, z] of pts) add(1, toX(L, z), z, `a corner of ${zn.name}`);
+    }
+    for (const f of waters) {
+      if (f.type === 'l') for (let z = Math.max(f.z0, CITY.Z0) + 300; z < Math.min(f.z1, CITY.Z1) - 200; z += 900) for (const sd of [-1, 1]) add(2, toX(f.Lc + sd * (f.half + 30), z), z, `on the ${f.name} waterfront`);
+      else if (f.type === 'z') for (let L = Math.max(f.L0, 60) + 200; L < Math.min(f.L1, CITY.LAND) - 100; L += 700) for (const sd of [-1, 1]) add(2, toX(L, f.zc + sd * (f.half + 30)), f.zc + sd * (f.half + 30), `on the ${f.name} waterfront`);
+      else add(2, toX(f.L + f.r + 40, f.z), f.z, `beside ${f.name}`);
+    }
+    for (let z = CITY.Z0 + 400; z < CITY.Z1 - 200; z += 1100) add(3, toX(-(coastDist(z) - 90), z), z, NY ? 'by the river esplanade' : 'at the end of a beach street');
+    for (const L of landmarks()) if (L.s < 9000 && L.r > 0 && inBox(L.x, L.z)) add(4, L.x + (L.r + 30) * Math.sign(roadXAtZ(L.z) - L.x || 1), L.z + L.r * 0.5, `in the shadow of the ${L.id}`);
+    for (const c of cores) for (const [dl, dz] of [[0.35, 0.2], [-0.25, -0.3]]) add(5, toX(c[1] + dl * c[3], c[2] + dz * c[3]), c[2] + dz * c[3], `a back street in ${c[0]}`);
+    // snap to streets, keep valid ones, then pick round-robin by category in hash order, at least 280 m apart
+    const pool = [[], [], [], [], [], []];
+    cands.forEach(([cat, x, z, hint], k) => {
+      const p = nearestStreetPoint(x, z);
+      if (!p || !inBox(p.x, p.z) || landmarkNear(p.x, p.z, 6) || waterD(p.x, p.z) < WET + 2 || bridgeAt(p.x, p.z) !== null || Math.hypot(p.x - x, p.z - z) > 260) return;
+      pool[cat].push({ x: p.x, z: p.z, hint, r: hash2(Math.round(p.x), Math.round(p.z), 5150 + k) });
+    });
+    for (const l of pool) l.sort((u, v) => u.r - v.r);
+    const out = [];
+    for (const minD of [420, 280, 160, 80]) {
+      let progress = true;
+      while (out.length < 24 && progress) {
+        progress = false;
+        for (const l of pool) {
+          if (out.length >= 24) break;
+          const k = l.findIndex((c) => out.every((o) => Math.hypot(o.x - c.x, o.z - c.z) >= minD));
+          if (k < 0) continue;
+          const [c] = l.splice(k, 1); out.push(c); progress = true;
+        }
+      }
+    }
+    for (let z = CITY.Z0 + 200; out.length < 24 && z < CITY.Z1; z += 157) { // fallback: back streets along the box
+      const p = nearestStreetPoint(toX(600 + ((z * 7) % 2400), z), z);
+      if (p && inBox(p.x, p.z) && !landmarkNear(p.x, p.z, 6) && out.every((o) => Math.hypot(o.x - p.x, o.z - p.z) >= 80)) out.push({ x: p.x, z: p.z, hint: 'somewhere off the main drag' });
+    }
+    _spots = out.slice(0, 24).map((c, k) => ({ id: `${region}-${k}`, x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: groundAt(c.x, c.z), hint: c.hint }));
+    return _spots;
+  }
+
   let _bounds = null;
   function bounds() {
     if (_bounds) return _bounds;
@@ -984,14 +1238,15 @@ export function createWorld(seed, region) {
   lmReady = true;
   buildSpans();
   buildNames();
+  streetsReady = true;
 
   return {
     CA, SF, MIA, CHI, NY, region, landmarks, landmarkNear, hillAt, seed, noise, fbm, road, OCEAN_SIDE, OCEAN_LAT,
     roadXAtZ, coastDist, cliffiness, mountainFactor, caLand, causewayK, laK, districtAt, baseH, headingAt,
-    addRoadSample, ensureRoadIndex, ensureRoadZ, Q, roadQuery, heightAt, groundAt, roadPoint,
+    addRoadSample, ensureRoadIndex, ensureRoadZ, Q, roadQuery, heightAt, heightAt0, streetSurfaceY, edgeInfo, edgeHalf, groundAt, roadPoint,
     intersectionDist, citySide, buildingSide, districtAtLegacy, waterD, ensureXing, xingHalf, xingFrom, xingJ, xingCut, lineInfoAt: infoAt, hash2, WET,
     CITY, GRID, cityL, inBox, cityK, bounds, mapBounds, districtAt2, flavourAt, skyline, districtName, districtLabels,
     waterAt, parkAt, bridgeAt, bridges, pavedAt, lineInfo, streetName, signNames, signCell, edgeOn, edgeTouchesRoad,
-    rowHit, chunkStreets, snapNode, gridLeg, nearestStreetPoint, xingS, xingSig, xingNear, xingNext, debugPOIs,
+    rowHit, chunkStreets, snapNode, gridLeg, nearestStreetPoint, xingS, xingSig, xingNear, xingNext, debugPOIs, route, hiddenSpots,
   };
 }

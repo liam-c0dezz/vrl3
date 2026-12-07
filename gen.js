@@ -3,6 +3,11 @@
 // produces typed arrays, which the main thread turns into meshes.
 import { createWorld, mulberry32, clamp, lerp, sstep, smooth, K, STREET_NAMES_BY_REGION } from './world.js';
 import { createLandmarks } from './landmarks.js';
+// Other builders' modules, loaded defensively: if one is missing or broken, the city still builds with the
+// legacy code below (box parked cars, legacy buildings), and a warning is logged.
+let FL = {}, CBM = {};
+try { FL = await import('./fleet.js'); } catch (e) { console.warn('gen.js: fleet.js unavailable, using legacy parked cars:', e && e.message); }
+try { CBM = await import('./city-build.js'); } catch (e) { console.warn('gen.js: city-build.js unavailable, using legacy buildings:', e && e.message); }
 
 // Season shader categories, stored per vertex in aSea.x (aSea.y = a random 0..1).
 export const S = { NONE: 0, DECID: 1, GROUND: 2, PALM: 3, EVER: 4, FLOWER: 5 };
@@ -120,12 +125,15 @@ export function createGen(THREE, seed, region) {
     }
     return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), uv: new Float32Array(uv), kind: new Uint8Array(kind), sea: new Uint8Array(sea), count: kind.length };
   }
-  function tpl(G, name, t, x, y, z, rot, sx, sy, colors, rnd = 0.5, sz = sx) {
-    const A = G.g(name), c = Math.cos(rot), s = Math.sin(rot), ox = G.ox, oz = G.oz;
+  // pitch (optional): tilt about the template's local z axis (nose = local +x up for pitch > 0), before the yaw
+  function tpl(G, name, t, x, y, z, rot, sx, sy, colors, rnd = 0.5, sz = sx, pitch = 0) {
+    const A = G.g(name), c = Math.cos(rot), s = Math.sin(rot), ox = G.ox, oz = G.oz, cp = Math.cos(pitch), sp = Math.sin(pitch);
     for (let v = 0; v < t.count; v++) {
-      const px = t.pos[v * 3] * sx, py = t.pos[v * 3 + 1] * sy, pz = t.pos[v * 3 + 2] * sz;
+      let px = t.pos[v * 3] * sx, py = t.pos[v * 3 + 1] * sy;
+      const pz = t.pos[v * 3 + 2] * sz;
       let nx = t.nrm[v * 3] / sx, ny = t.nrm[v * 3 + 1] / sy, nz = t.nrm[v * 3 + 2] / sz;
       const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      if (pitch) { const qx = px * cp - py * sp; py = px * sp + py * cp; px = qx; const mx = nx * cp - ny * sp; ny = nx * sp + ny * cp; nx = mx; }
       A.v(x + px * c + pz * s - ox, y + py, z - px * s + pz * c - oz, nx * c + nz * s, ny, -nx * s + nz * c,
         t.uv[v * 2], t.uv[v * 2 + 1], colors[t.kind[v]], t.sea[v], rnd);
     }
@@ -510,10 +518,11 @@ export function createGen(THREE, seed, region) {
   function chunk(cx, cz, lod = 0) {
     const ox = cx * CHUNK, oz = cz * CHUNK, st = CHUNK / RES;
     W.ensureRoadZ(oz + CHUNK + K.CELL * 3);
-    for (let j = 0; j < NB; j++) for (let i = 0; i < NB; i++) {
-      hBuf[j * NB + i] = W.heightAt(ox + (i - 1) * st, oz + (j - 1) * st, _cq);
-      dBuf[j * NB + i] = _cq.d;
-    }
+    // the four street lines on the chunk's edges first: those samples are also the streets' profiles (world.js)
+    const fill = (i, j) => { hBuf[j * NB + i] = W.heightAt(ox + (i - 1) * st, oz + (j - 1) * st, _cq); dBuf[j * NB + i] = _cq.d; };
+    for (const j of [1, NB - 2]) for (let i = 0; i < NB; i++) fill(i, j);
+    for (let j = 0; j < NB; j++) if (j !== 1 && j !== NB - 2) { fill(1, j); fill(NB - 2, j); }
+    for (let j = 0; j < NB; j++) if (j !== 1 && j !== NB - 2) for (let i = 0; i < NB; i++) if (i !== 1 && i !== NB - 2) fill(i, j);
     const pos = new Float32Array(N1 * N1 * 3), nrm = new Float32Array(N1 * N1 * 3), cols = new Float32Array(N1 * N1 * 3), sea = new Float32Array(N1 * N1 * 2);
     const cityAt = (d) => sstep(44, 52, d);
     const inCity = W.inBox(ox + CHUNK / 2, oz + CHUNK / 2), cg = inCity ? cityGroundFn(cx, cz) : null;
@@ -619,9 +628,8 @@ export function createGen(THREE, seed, region) {
       const cx = ox + ux * 9.6, cz = oz + uz * 9.6;
       if (gridPt(ox + ux * 16, oz + uz * 16) === null) continue;
       for (let a = -GH + 0.6; a <= GH - 0.6; a += 0.9) {
-        const y = y0 + 0.07;
-        if (ux === 0) quad(G, 'paint', [cx + a - 0.22, y, cz - 1.4], [cx + a - 0.22, y, cz + 1.4], [cx + a + 0.22, y, cz + 1.4], [cx + a + 0.22, y, cz - 1.4], [0, 1, 0], null, WHITE);
-        else quad(G, 'paint', [cx - 1.4, y, cz + a - 0.22], [cx - 1.4, y, cz + a + 0.22], [cx + 1.4, y, cz + a + 0.22], [cx + 1.4, y, cz + a - 0.22], [0, 1, 0], null, WHITE);
+        if (ux === 0) stripe(G, cx + a, cz - 1.4, cx + a, cz + 1.4, 0.44, WHITE);
+        else stripe(G, cx - 1.4, cz + a, cx + 1.4, cz + a, 0.44, WHITE);
       }
     }
   }
@@ -690,8 +698,8 @@ export function createGen(THREE, seed, region) {
       if (cellX >= 0) atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, cellX, 16);
       if (cellZ >= 0) atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, cellZ, 16);
       for (let k2 = 0; k2 < 2; k2++) { // manhole covers in the lanes
-        const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8), yb = hBuf[sample(mx - ox, 0)];
-        if (okAt(mx - ox, 12)) tpl(G, 'trim', T.cyl, mx, yb + 0.03, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
+        const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8);
+        if (okAt(mx - ox, 12) && gridPt(mx, mz) !== null) manhole(G, mx, mz);
       }
     }
     const beachy = dist === 'deco' || dist === 'beach';
@@ -738,7 +746,7 @@ export function createGen(THREE, seed, region) {
       const front = fr || (lx < CHUNK / 2 ? -1 : 1);
       const skyline = TEMP ? 1.0 + 1.1 * sstep(-0.2, 0.5, noise(cx * 0.21 + 4, cz * 0.19)) : 0.6 + 0.9 * sstep(-0.1, 0.6, noise(cx * 0.21 + 4, cz * 0.19));
       const hm = kind === 'tower' || kind === 'classic' ? skyline * (kind === 'classic' && dist !== 'downtown' ? 0.35 : 1) : kind === 'condo' ? 0.6 : 1;
-      building(G, rr, ox + lx, y, oz + lz, 0, w, d, kind, front, hm, true);
+      BLD(G, rr, ox + lx, y, oz + lz, 0, w, d, kind, front, hm, true);
       if (kind === 'house') {
         tpl(G, 'props', streetTree(rr()), ox + lx + front * (d / 2 + 2), y, oz + lz + w * 0.45, rr() * 6, 0.8, 0.7 + rr() * 0.3, palmC(), rr());
         tpl(G, 'props', T.hedge, ox + lx + front * (d / 2 + 1.2), y, oz + lz - w * 0.45, rr() * 6, 2.2, 1, [C0, C(0x3f6a35, 0x4f7a3a), C0], rr(), 1.1);
@@ -798,15 +806,48 @@ export function createGen(THREE, seed, region) {
     [new THREE.BoxGeometry(2.3, 0.58, 1.6).translate(-0.25, 1.3, 0), 1, 0, true],
     ...[[-1.35, -0.82], [-1.35, 0.82], [1.35, -0.82], [1.35, 0.82]].map(([a, b]) => [new THREE.BoxGeometry(0.62, 0.62, 0.26).translate(a, 0.31, b), 2, 0, true]),
   ]);
+  // parked cars from B1's everyday fleet (fleet.js), pitched to the street; T.pcar (boxes) is the fallback
+  T.pcars = null;
+  try {
+    if (FL.PARK_FLEET && FL.parkedCarParts && FL.pickParked) T.pcars = FL.PARK_FLEET.map(() => undefined); // baked on first use (keeps createGen fast)
+  } catch (e) { console.warn('gen.js: parkedCarParts failed, using legacy parked cars:', e && e.message); T.pcars = null; }
+  const pcarTpl = (i) => {
+    if (T.pcars[i] === undefined) {
+      const id = FL.PARK_FLEET[i];
+      try { T.pcars[i] = bake(FL.parkedCarParts(THREE, (FL.FLEET && FL.FLEET.find((f) => f.id === id)) || id)); } catch (e) { T.pcars[i] = null; }
+    }
+    return T.pcars[i];
+  };
+  const PC_GLASS = col('#1c2228'), PC_TYRE = col('#141414');
+  // a parked car at (x, z) facing `rot` (local +x forward). y = null: stand on the street surface and pitch
+  // to its grade (sampled at the wheelbase ends); otherwise stand flat at y (lots on a level plinth).
+  function parkedCar(G, x, y, z, rot, rr, dist = null) {
+    let t = T.pcar, paint = null, hx = 2.2, hz = 0.95;
+    if (T.pcars) {
+      try {
+        const p = FL.pickParked(rr, { region, district: dist, pool: 'parked' });
+        if (p && p.i >= 0 && p.i < T.pcars.length && pcarTpl(p.i)) {
+          t = T.pcars[p.i];
+          if (p.color !== undefined && p.color !== null) paint = col(p.color);
+          if (p.hl) { hx = Math.min(3.0, p.hl); hz = Math.min(1.1, p.hw || 0.95); }
+          else if (p.spec && p.spec.L) { hx = Math.min(3.0, p.spec.L / 2); hz = Math.min(1.1, (p.spec.W || 1.8) / 2 + 0.05); }
+        }
+      } catch (e) { t = T.pcar; }
+    }
+    if (!paint) paint = pickOf(rr, PCAR);
+    let pitch = 0;
+    if (y === null) {
+      const cs = Math.cos(rot), sn = Math.sin(rot), yF = streetY(x + 1.4 * cs, z - 1.4 * sn), yB = streetY(x - 1.4 * cs, z + 1.4 * sn);
+      y = (yF + yB) / 2 - 0.01; pitch = Math.atan2(yF - yB, 2.8);
+    }
+    tpl(G, 'trim', t, x, y, z, rot, 1, 1, [paint, PC_GLASS, PC_TYRE], 0.5, 1, pitch);
+    pushS(G, x, z, rot, hx, hz);
+  }
   const hAt = (x, z) => W.heightAt(x, z, _q2);
   const infoOf = (kind, idx, x, z) => W.lineInfoAt(kind, idx, x, z);
   // the paved surface height of a city street at (x, z): bridge decks, else the ground (lifted to meet the boulevard)
-  function streetY(x, z) {
-    const b = W.bridgeAt(x, z);
-    if (b !== null) return b + 0.02;
-    const h = W.heightAt(x, z, _q2);
-    return h + 0.05 + 0.2 * sstep(FLAT + 31, FLAT, _q2.d);
-  }
+  // (one source of truth, shared with the physics: world.streetSurfaceY; G3)
+  const streetY = (x, z) => W.streetSurfaceY(x, z);
   const xEdgeAt = (i, j) => W.edgeOn(0, i, j) || W.edgeOn(0, i, j - 1);
   const zEdgeAt = (i, j) => W.edgeOn(1, i, j) || W.edgeOn(1, i - 1, j);
   const halfX = (i, z) => infoOf(0, i, i * CHUNK, z).half, halfZ = (j, x) => infoOf(1, j, x, j * CHUNK).half;
@@ -814,24 +855,129 @@ export function createGen(THREE, seed, region) {
   const sandAt = (x, z) => (x - W.roadXAtZ(z)) * W.OCEAN_SIDE > W.coastDist(z) - 70;
   const pushS = (G, x, z, rot, hx, hz) => G.footS.push(x, z, rot, hx, hz);
 
-  // pave one lattice edge: asphalt, paint by street type, an arterial's median, a bridge deck
+  // an up-facing quad as two triangles, each wound to face +y (degenerate ones are dropped), so the
+  // clipped/collapsed corners at the boulevard edge never flip a triangle
+  function quadUp(G, name, P4, U4, color) {
+    const A = G.g(name), ox = G.ox, oz = G.oz;
+    for (const [i0, i1, i2] of [[0, 1, 2], [0, 2, 3]]) {
+      const a = P4[i0], b = P4[i1], c = P4[i2];
+      const cy = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+      if (Math.abs(cy) < 1e-7) continue;
+      const ord = cy > 0 ? [i0, i1, i2] : [i0, i2, i1];
+      for (const k of ord) { const p = P4[k], u = U4 ? U4[k] : [0, 0]; A.v(p[0] - ox, p[1], p[2] - oz, 0, 1, 0, u[0], u[1], color, 0, 0); }
+    }
+  }
+  // the widest street crossing line `kind` at lattice node (i, j); 0 if none
+  function crossHalf(kind, i, j) {
+    let h = 0;
+    if (kind === 0) { for (const ii of [i - 1, i]) if (W.edgeOn(1, ii, j)) h = Math.max(h, W.edgeInfo(1, ii, j).half); }
+    else { for (const jj of [j - 1, j]) if (W.edgeOn(0, i, jj)) h = Math.max(h, W.edgeInfo(0, i, jj).half); }
+    return h;
+  }
+  // one 4 m (or shorter) kerb piece between two kerb-line points a, b (x,z street edge; xo,zo outer edge; y street)
+  const KR = 2.6, KH = 0.13, KERBTOP = col('#b8b2a8');
+  function kerbPiece(G, a, b) {
+    const ya = a.y, yb = b.y, nx = a.xo - a.x, nz = a.zo - a.z, nl = Math.hypot(nx, nz) || 1, n = [-nx / nl, 0, -nz / nl], no = [nx / nl, 0, nz / nl];
+    quadUp(G, 'trim', [[a.x, ya + KH, a.z], [b.x, yb + KH, b.z], [b.xo, yb + KH, b.zo], [a.xo, ya + KH, a.zo]], null, KERBTOP);
+    quad(G, 'trim', [a.x, ya - 0.03, a.z], [b.x, yb - 0.03, b.z], [b.x, yb + KH, b.z], [a.x, ya + KH, a.z], n, null, KERB);
+    quad(G, 'trim', [a.xo, ya - 0.08, a.zo], [b.xo, yb - 0.08, b.zo], [b.xo, yb + KH, b.zo], [a.xo, ya + KH, a.zo], no, null, KERB);
+  }
+  const PAINT_LIFT = 0.022, TAPER = 12, MANHOLE = col('#3a3a3a');
+  // a paint stripe from (x1,z1) to (x2,z2), w wide, lying on the street surface (sampled at both ends; G6)
+  function stripe(G, x1, z1, x2, z2, w, colr) {
+    const dx = x2 - x1, dz = z2 - z1, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * w / 2, nz = (dx / l) * w / 2, n = Math.max(1, Math.ceil(l / 2.2));
+    let xa = x1, za = z1, ya = streetY(x1, z1) + PAINT_LIFT;
+    for (let k = 1; k <= n; k++) { // long lines (stop lines, ladder rails) follow the surface in ≤2.2 m pieces
+      const xb = x1 + (dx * k) / n, zb = z1 + (dz * k) / n, yb = streetY(xb, zb) + PAINT_LIFT;
+      quadUp(G, 'paint', [[xa - nx, ya, za - nz], [xb - nx, yb, zb - nz], [xb + nx, yb, zb + nz], [xa + nx, ya, za + nz]], null, colr);
+      xa = xb; za = zb; ya = yb;
+    }
+  }
+  // a manhole cover: a flush dark disc in the paint layer, each rim vertex on the surface (G6: no more pucks)
+  function manhole(G, x, z, r = 0.34) {
+    const N = 10, yc = streetY(x, z) + PAINT_LIFT, rim = [];
+    for (let k = 0; k <= N; k++) { const a = (k / N) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; rim.push([px, (k === N ? rim[0][1] : streetY(px, pz) + PAINT_LIFT), pz]); }
+    for (let k = 0; k < N; k++) quadUp(G, 'paint', [[x, yc, z], rim[k], rim[k + 1], rim[k + 1]], null, MANHOLE);
+  }
+
+  // pave one lattice edge: asphalt (per-vertex on the shared street surface, G3/G4), paint by street type,
+  // an arterial's sloped median with tapered noses (G8/G5), a bridge deck; the pavement is clipped exactly
+  // at the boulevard's edge (G9), and narrows smoothly where the line's profile changes at a plain node (G5)
   function paveEdge(G, rr, kind, i, j, eOn, budget) {
     const x0 = i * CHUNK, z0 = j * CHUNK;
-    const info = infoOf(kind, kind ? j : i, kind ? x0 + 32 : x0, kind ? z0 : z0 + 32), H = info.half;
+    const info = W.edgeInfo(kind, i, j), H = info.half;
     let t0 = 0, t1 = CHUNK, n0 = 0, n1 = 0; // n0/n1: half-width of the crossing street at each end (0 = no crossing)
+    // where the line's profile changes at a node (an arterial ending, the box border): at a plain node the wider
+    // edge narrows to the other over TAPER m; at a crossing the narrower x-edge widens to pave the whole node
+    let hLo = H, hHi = H, sLo = 0, sHi = 0;
     if (kind === 0) {
-      if (zEdgeAt(i, j)) n0 = halfZ(j, x0);
-      if (zEdgeAt(i, j + 1)) n1 = halfZ(j + 1, x0);
+      n0 = zEdgeAt(i, j) ? crossHalf(0, i, j) : 0;
+      n1 = zEdgeAt(i, j + 1) ? crossHalf(0, i, j + 1) : 0;
       if (n0 && !W.edgeOn(0, i, j - 1)) t0 = -n0;
       if (n1 && !W.edgeOn(0, i, j + 1)) t1 = CHUNK + n1;
+      if (W.edgeOn(0, i, j - 1)) { const h2 = W.edgeInfo(0, i, j - 1).half; hLo = n0 ? Math.max(H, h2) : Math.min(H, h2); sLo = n0; }
+      if (W.edgeOn(0, i, j + 1)) { const h2 = W.edgeInfo(0, i, j + 1).half; hHi = n1 ? Math.max(H, h2) : Math.min(H, h2); sHi = n1; }
     } else {
-      if (xEdgeAt(i, j)) { n0 = halfX(i, z0); t0 = n0; }
-      if (xEdgeAt(i + 1, j)) { n1 = halfX(i + 1, z0); t1 = CHUNK - n1; }
+      if (xEdgeAt(i, j)) { n0 = crossHalf(1, i, j); t0 = n0; }
+      if (xEdgeAt(i + 1, j)) { n1 = crossHalf(1, i + 1, j); t1 = CHUNK - n1; }
+      if (!n0 && W.edgeOn(1, i - 1, j)) hLo = Math.min(H, W.edgeInfo(1, i - 1, j).half);
+      if (!n1 && W.edgeOn(1, i + 1, j)) hHi = Math.min(H, W.edgeInfo(1, i + 1, j).half);
       if (!n0 && zEdgeAt(i, j)) n0 = 0.01;
       if (!n1 && zEdgeAt(i + 1, j)) n1 = 0.01;
     }
     const P = (u, a) => (kind === 0 ? [x0 + a, z0 + u] : [x0 + u, z0 + a]);
-    const flip = kind === 1;
+    const tapLo = hLo !== H, tapHi = hHi !== H;
+    const halfAt = (t) => {
+      if (tapLo && t < sLo + TAPER) return t <= sLo ? hLo : lerp(hLo, H, smooth((t - sLo) / TAPER));
+      if (tapHi && t > CHUNK - sHi - TAPER) return t >= CHUNK - sHi ? hHi : lerp(hHi, H, smooth((CHUNK - sHi - t) / TAPER));
+      return H;
+    };
+    const Hmax = Math.max(H, hLo, hHi);
+    const nL = Math.max(2, Math.ceil((2 * Hmax) / 3.6));
+    const colA = (k, t) => { const h = halfAt(t); return -h + (2 * h * k) / nL; };
+    // the boulevard: per lateral column, the interval of t that lies on its deck (null: none)
+    let iv = null;
+    if (kind === 1) {
+      let near = false;
+      for (let t = 0; t <= CHUNK && !near; t += 8) { const [x, z] = P(t, 0); if (roadD(x, z) < ROAD_EDGE + 24) near = true; }
+      if (near) {
+        iv = [];
+        const inside = (t, a) => { const [x, z] = P(t, a); return roadD(x, z) < ROAD_EDGE; };
+        const refine = (lo, hi, a) => { const s0 = inside(lo, a); for (let n = 0; n < 14; n++) { const m = (lo + hi) / 2; if (inside(m, a) === s0) lo = m; else hi = m; } return (lo + hi) / 2; };
+        for (let k = 0; k <= nL; k++) {
+          const a = colA(k, 32);
+          let u0 = null, u1 = null, prevT = t0 - 1, prevIn = inside(prevT, a);
+          if (prevIn) u0 = t0 - 2;
+          for (let t = t0; t <= t1 + 1; t += 1) {
+            const cur = inside(t, a);
+            if (cur && !prevIn && u0 === null) u0 = refine(prevT, t, a);
+            else if (!cur && prevIn && u0 !== null && u1 === null) u1 = refine(prevT, t, a);
+            prevT = t; prevIn = cur;
+          }
+          if (u0 !== null && u1 === null) u1 = t1 + 2;
+          iv.push(u0 === null ? null : [u0, u1]);
+        }
+        if (iv.every((v) => v === null)) iv = null;
+        else for (let k = 0; k <= nL; k++) if (!iv[k]) { for (let d = 1; d <= nL; d++) { const v = iv[k - d] || iv[k + d]; if (v) { iv[k] = v; break; } } }
+      }
+    }
+    const vMemo = new Map();
+    const V = (t, k) => { // a pavement vertex on the shared surface
+      const key = t * 64 + k;
+      let v = vMemo.get(key);
+      if (!v) { const [x, z] = P(t, colA(k, t)); v = [x, streetY(x, z), z]; vMemo.set(key, v); }
+      return v;
+    };
+    // y on the pavement at (t, a), interpolated between the columns at that t (t is a step end)
+    const surfY = (t, a) => {
+      const h = halfAt(t), f = clamp(((a + h) / (2 * h)) * nL, 0, nL), k = Math.min(nL - 1, Math.floor(f));
+      return lerp(V(t, k)[1], V(t, k + 1)[1], f - k);
+    };
+    const uvOf = (t, k) => [k / nL, t / 8];
+    const strip = (k, tA1, tB1, tA2, tB2) => {
+      if (tB1 - tA1 < 1e-3 && tB2 - tA2 < 1e-3) return;
+      quadUp(G, 'road2', [V(tA1, k), V(tB1, k), V(tB2, k + 1), V(tA2, k + 1)], [uvOf(tA1, k), uvOf(tB1, k), uvOf(tB2, k + 1), uvOf(tA2, k + 1)], WHITE);
+    };
     const steps = [];
     for (let t = t0; t < t1 - 0.01; t += 4) steps.push([t, Math.min(t + 4, t1)]);
     let railRun = null;
@@ -844,6 +990,10 @@ export function createGen(THREE, seed, region) {
       }
       railRun = null;
     };
+    // the arterial's median: which steps carry it (clear of nodes, the boulevard, bridges)
+    const clean = (ta, tb) => !iv || iv.every(([u0, u1]) => tb + 0.5 < u0 || ta - 0.5 > u1);
+    const medOK = steps.map(([ta, tb]) => info.art && ta >= n0 + 8 && tb <= CHUNK - n1 - 8 && clean(ta, tb) && (!tapLo || ta >= sLo + TAPER) && (!tapHi || tb <= CHUNK - sHi - TAPER));
+    for (let s = 0; s < steps.length; s++) if (medOK[s]) { const [ta, tb] = steps[s], [xm, zm] = P((ta + tb) / 2, 0); if (eOn === 2 && W.bridgeAt(xm, zm) !== null) medOK[s] = false; }
     let medRun = null;
     const flushMed = () => {
       if (!medRun) return;
@@ -851,18 +1001,33 @@ export function createGen(THREE, seed, region) {
       pushS(G, cxp, czp, 0, kind === 0 ? 0.6 : len / 2, kind === 0 ? len / 2 : 0.6);
       medRun = null;
     };
-    for (const [ta, tb] of steps) {
+    const MH = 0.18;
+    for (let s = 0; s < steps.length; s++) {
+      const [ta, tb] = steps[s];
       const [xa, za] = P(ta, 0), [xb, zb] = P(tb, 0), [xm, zm] = P((ta + tb) / 2, 0);
-      if (kind === 1 && roadD(xm, zm) < ROAD_EDGE + 0.4) { flushMed(); flushRail(); continue; } // the boulevard's own surface is here: end any solid median or rail run so it never spans the road
+      const isClean = clean(ta, tb);
+      if (iv) { // clip each column against the boulevard: the part before its deck and the part after
+        let any = false;
+        for (let k = 0; k < nL; k++) {
+          const A = iv[k], B = iv[k + 1];
+          if (!A) { strip(k, ta, tb, ta, tb); any = true; continue; }
+          strip(k, Math.min(ta, A[0]), Math.min(tb, A[0]), Math.min(ta, B[0]), Math.min(tb, B[0]));
+          strip(k, Math.max(ta, A[1]), Math.max(tb, A[1]), Math.max(ta, B[1]), Math.max(tb, B[1]));
+          any = true;
+        }
+        if (!isClean || !any) { flushMed(); flushRail(); continue; }
+      } else for (let k = 0; k < nL; k++) strip(k, ta, tb, ta, tb);
       const bm = eOn === 2 ? W.bridgeAt(xm, zm) : null;
       const ya = streetY(xa, za), yb = streetY(xb, zb);
       const pa = (a) => { const [x, z] = P(ta, a); return [x, ya, z]; }, pb = (a) => { const [x, z] = P(tb, a); return [x, yb, z]; };
-      const Q4 = (mat, a0, a1, colr, lift = 0, uv = null) => {
-        const v = [pa(a0), pb(a0), pb(a1), pa(a1)].map((p) => [p[0], p[1] + lift, p[2]]);
-        if (flip) quad(G, mat, v[0], v[3], v[2], v[1], [0, 1, 0], uv && [uv[0], uv[3], uv[2], uv[1]], colr);
-        else quad(G, mat, v[0], v[1], v[2], v[3], [0, 1, 0], uv, colr);
+      // a paint line along the edge at lateral a0..a1, on the pavement (G6)
+      const paintL = (a0, a1, colr) => {
+        // lifted by the pavement quad's twist too, so a straight line never dips under its triangulated surface
+        const h = halfAt(ta), k = clamp(Math.floor(((a0 + h) / (2 * h)) * nL), 0, nL - 1);
+        const tw = Math.abs(V(ta, k)[1] + V(tb, k + 1)[1] - V(tb, k)[1] - V(ta, k + 1)[1]), L = PAINT_LIFT + tw * 0.5;
+        const [x1, z1] = P(ta, a0), [x2, z2] = P(tb, a0), [x3, z3] = P(tb, a1), [x4, z4] = P(ta, a1);
+        quadUp(G, 'paint', [[x1, surfY(ta, a0) + L, z1], [x2, surfY(tb, a0) + L, z2], [x3, surfY(tb, a1) + L, z3], [x4, surfY(ta, a1) + L, z4]], null, colr);
       };
-      Q4('road2', -H, H, WHITE, 0, [[0, ta / 8], [0, tb / 8], [1, tb / 8], [1, ta / 8]]);
       if (bm !== null) { // bridge deck: slab sides, rails, piers and lamps
         for (const side of [-1, 1]) {
           const a = side * (H + 0.4);
@@ -872,10 +1037,9 @@ export function createGen(THREE, seed, region) {
           box(G, 'trim', rx, (ya + yb) / 2, rz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 0.3, 0.55, tb - ta + 0.02, KERB, null, { ao: false });
           box(G, 'trim', rx, (ya + yb) / 2 + 0.95, rz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 0.12, 0.1, tb - ta + 0.02, RAILC, null, { ao: false });
         }
-        // the underside
         { const u0 = pa(-H - 0.4), u1 = pb(-H - 0.4), u2 = pb(H + 0.4), u3 = pa(H + 0.4);
           const v = [u0, u1, u2, u3].map((p) => [p[0], p[1] - 0.9, p[2]]);
-          if (flip) quad(G, 'trim', v[0], v[3], v[2], v[1], [0, -1, 0], null, mul3(CONCRETE, 0.7)); else quad(G, 'trim', v[0], v[1], v[2], v[3], [0, -1, 0], null, mul3(CONCRETE, 0.7)); }
+          quad(G, 'trim', v[0], v[1], v[2], v[3], [0, -1, 0], null, mul3(CONCRETE, 0.7)); }
         railRun = railRun ? [railRun[0], tb] : [ta, tb];
         if (railRun[1] - railRun[0] >= 32) flushRail();
         const tt = Math.round(ta + (kind === 0 ? z0 : x0));
@@ -889,34 +1053,69 @@ export function createGen(THREE, seed, region) {
         continue;
       }
       flushRail();
-      const nearNode = ta < n0 + 3 || tb > CHUNK - n1 - 3;
+      const nearNode = ta < n0 + 3 || tb > CHUNK - n1 - 3 || (tapLo && ta < sLo + TAPER) || (tapHi && tb > CHUNK - sHi - TAPER);
       if (nearNode) { flushMed(); continue; }
       if (info.art) {
-        for (const e of [-H + 0.35, H - 0.35]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
-        for (const e of [-0.75, 0.75]) Q4('paint', e - 0.06, e + 0.06, YEL, 0.01);
-        if (((ta / 4) & 1) === 0) for (const e of [-3.9, 3.9]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
-        for (const e of [-7.2, 7.2]) Q4('paint', e - 0.06, e + 0.06, WHITE, 0.01);
-        // the raised, planted median
-        if (ta >= n0 + 8 && tb <= CHUNK - n1 - 8) {
-          const [mx, mz] = P((ta + tb) / 2, 0);
-          box(G, 'trim', mx, (ya + yb) / 2, mz, kind === 0 ? 0 : Math.PI / 2, 0, 0, 0, 1.2, 0.18, tb - ta + 0.02, KERB, null, { ao: false, topColor: LAWN2 });
+        for (const e of [-H + 0.35, H - 0.35]) paintL(e - 0.07, e + 0.07, WHITE);
+        if (!medOK[s]) for (const e of [-0.75, 0.75]) paintL(e - 0.06, e + 0.06, YEL);
+        if (((ta / 4) & 1) === 0) for (const e of [-3.9, 3.9]) paintL(e - 0.07, e + 0.07, WHITE);
+        for (const e of [-7.2, 7.2]) paintL(e - 0.06, e + 0.06, WHITE);
+        if (medOK[s]) { // the raised, planted median: a sloped prism following the grade, with tapered noses
+          const first = s === 0 || !medOK[s - 1], last = s === steps.length - 1 || !medOK[s + 1];
+          const wA = first ? 0.12 : 0.6, wB = last ? 0.12 : 0.6, yA = surfY(ta, 0), yB = surfY(tb, 0);
+          const c = (t, a, y) => { const [x, z] = P(t, a); return [x, y, z]; };
+          const sgn = kind === 0 ? 1 : -1; // keep the side normals pointing outward whichever way the line runs
+          quadUp(G, 'trim', [c(ta, -wA, yA + MH), c(tb, -wB, yB + MH), c(tb, wB, yB + MH), c(ta, wA, yA + MH)], null, LAWN2);
+          for (const side of [-1, 1]) {
+            const nrm = kind === 0 ? [side, 0, 0] : [0, 0, side];
+            quad(G, 'trim', c(ta, side * wA, yA - 0.03), c(tb, side * wB, yB - 0.03), c(tb, side * wB, yB + MH), c(ta, side * wA, yA + MH), nrm, null, KERB);
+          }
+          if (first || last) { const t = first ? ta : tb, w = first ? wA : wB, y = first ? yA : yB, dir = (first ? -1 : 1) * sgn;
+            quad(G, 'trim', c(t, -w, y - 0.03), c(t, w, y - 0.03), c(t, w, y + MH), c(t, -w, y + MH), kind === 0 ? [0, 0, dir * sgn] : [dir * sgn, 0, 0], null, KERB); }
           medRun = medRun ? [medRun[0], tb] : [ta, tb];
           if (medRun[1] - medRun[0] >= 32) flushMed();
-          if (budget.trees > 0 && ((Math.round(ta + (kind === 0 ? z0 : x0)) % 16) + 16) % 16 === 0) {
+          const [mx, mz] = P((ta + tb) / 2, 0);
+          if (!first && !last && budget.trees > 0 && ((Math.round(ta + (kind === 0 ? z0 : x0)) % 16) + 16) % 16 === 0) {
             budget.trees--;
-            tpl(G, 'props', TEMP ? LT.street : CA ? LT.fanPalm : LT.royal, mx, (ya + yb) / 2 + 0.15, mz, rr() * 6, 0.8, 0.75 + rr() * 0.2, treeCols(rr()), rr());
+            tpl(G, 'props', TEMP ? LT.street : CA ? LT.fanPalm : LT.royal, mx, (yA + yB) / 2 + MH - 0.03, mz, rr() * 6, 0.8, 0.75 + rr() * 0.2, treeCols(rr()), rr());
           }
         } else flushMed();
-      } else if (info.lanes.length === 2) { // local-4: today's paint
-        for (const e of [-H + 0.35, H - 0.35]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
-        if (((ta / 4) & 1) === 0) for (const e of [-K.LANE * 2, K.LANE * 2]) Q4('paint', e - 0.07, e + 0.07, WHITE, 0.01);
-        for (const e of [-0.14, 0.14]) Q4('paint', e - 0.06, e + 0.06, YEL, 0.01);
-      } else { // local-2: a yellow centre line, parking lanes with T-marks
-        Q4('paint', -0.07, 0.07, YEL, 0.01);
-        for (const e of [-3.3, 3.3]) Q4('paint', e - 0.06, e + 0.06, WHITE, 0.01);
+      } else if (info.lanes.length === 2) { // local-4
+        for (const e of [-H + 0.35, H - 0.35]) paintL(e - 0.07, e + 0.07, WHITE);
+        if (((ta / 4) & 1) === 0) for (const e of [-K.LANE * 2, K.LANE * 2]) paintL(e - 0.07, e + 0.07, WHITE);
+        for (const e of [-0.14, 0.14]) paintL(e - 0.06, e + 0.06, YEL);
+      } else { // local-2: a yellow centre line, parking lanes
+        paintL(-0.07, 0.07, YEL);
+        for (const e of [-3.3, 3.3]) paintL(e - 0.06, e + 0.06, WHITE);
       }
     }
     flushRail(); flushMed();
+    // kerbs along both sides: they stop for a crossing arm (cityNode draws the corner return), run through a
+    // plain node, and wrap the far side of a T or an L; never on a bridge or into the boulevard's kerb zone
+    const eH = (k2, a, b) => (W.edgeOn(k2, a, b) ? W.edgeInfo(k2, a, b).half : 0);
+    for (const side of [-1, 1]) {
+      let tS, tE;
+      if (kind === 0) {
+        const hb = eH(1, side > 0 ? i : i - 1, j), ht = eH(1, side > 0 ? i : i - 1, j + 1);
+        tS = hb ? hb + KR : W.edgeOn(0, i, j - 1) ? 0 : -n0;
+        tE = ht ? CHUNK - ht - KR : W.edgeOn(0, i, j + 1) ? CHUNK : CHUNK + n1;
+      } else {
+        const hw = eH(0, i, side > 0 ? j : j - 1), he = eH(0, i + 1, side > 0 ? j : j - 1), HXw = crossHalf(1, i, j), HXe = crossHalf(1, i + 1, j);
+        tS = hw ? HXw + KR : W.edgeOn(1, i - 1, j) ? 0 : -HXw;
+        tE = he ? CHUNK - HXe - KR : W.edgeOn(1, i + 1, j) ? CHUNK : CHUNK + HXe;
+      }
+      const pts = [];
+      for (let t = tS; t < tE - 0.05; t = Math.min(tE, Math.floor(t / 4 + 1e-6) * 4 + 4)) pts.push(t);
+      pts.push(tE);
+      let prev = null;
+      for (const t of pts) {
+        const h = halfAt(clamp(t, 0, CHUNK)), [x, z] = P(t, side * h), [xo, zo] = P(t, side * (h + 0.18));
+        const ok = roadD(x, z) > ROAD_EDGE + SIDEWALK + 1.5 && W.bridgeAt(x, z) === null;
+        const cur = ok ? { x, z, xo, zo, y: streetY(x, z) } : null;
+        if (prev && cur) kerbPiece(G, prev, cur, side * (kind === 0 ? 1 : -1) * (kind === 0 ? 1 : 1), kind);
+        prev = cur;
+      }
+    }
     return { info, n0, n1, x0, z0, P };
   }
 
@@ -927,19 +1126,49 @@ export function createGen(THREE, seed, region) {
     // a real junction only: a street straight through a lattice point (NY's 64 m z-lines between 256 m avenues) has no crossing
     if (arms.length < 2 || !arms.some((a) => a[0] === 0) || !arms.some((a) => a[0] !== 0) || roadD(X, Z) < 30 || W.bridgeAt(X, Z) !== null) return;
     const ix = infoOf(0, cx, X, Z + 1), iz = infoOf(1, cz, X + 1, Z), hx = ix.street ? ix.half : K.GRID_HALF, hz = iz.street ? iz.half : K.GRID_HALF;
-    const y0 = streetY(X, Z);
+    { // kerb returns at each corner between two arms, with the asphalt fillet inside the curve
+      const HX = crossHalf(1, cx, cz);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        if (!W.edgeOn(0, cx, sz > 0 ? cz : cz - 1) || !W.edgeOn(1, sx > 0 ? cx : cx - 1, cz)) continue;
+        const HZ = W.edgeInfo(1, sx > 0 ? cx : cx - 1, cz).half, ccx = X + sx * (HX + KR), ccz = Z + sz * (HZ + KR);
+        const arc = [];
+        for (let k = 0; k <= 4; k++) {
+          const u = (k / 4) * Math.PI / 2, dx = -sx * Math.cos(u), dz = -sz * Math.sin(u); // from (-sx, 0) round to (0, -sz)
+          const x = ccx + dx * KR, z = ccz + dz * KR;
+          arc.push({ x, z, xo: ccx + dx * (KR - 0.18), zo: ccz + dz * (KR - 0.18), y: streetY(x, z) });
+        }
+        const cxp = X + sx * HX, czp = Z + sz * HZ, cy = streetY(cxp, czp);
+        for (let k = 0; k < 4; k++) {
+          kerbPiece(G, arc[k], arc[k + 1]);
+          quadUp(G, 'road2', [[cxp, cy, czp], [arc[k].x, arc[k].y, arc[k].z], [arc[k + 1].x, arc[k + 1].y, arc[k + 1].z], [arc[k + 1].x, arc[k + 1].y, arc[k + 1].z]], null, WHITE);
+        }
+      }
+    }
     for (const [ux, uz] of arms) {
       const along = ux === 0, armH = along ? hx : hz, crossH = along ? hz : hx;
-      const c = crossH + 1.8, ccx = X + ux * c, ccz = Z + uz * c, y = y0 + 0.07;
-      for (let a = -armH + 0.6; a <= armH - 0.6; a += 0.9) {
-        if (along) quad(G, 'paint', [ccx + a - 0.22, y, ccz - 1.4], [ccx + a - 0.22, y, ccz + 1.4], [ccx + a + 0.22, y, ccz + 1.4], [ccx + a + 0.22, y, ccz - 1.4], [0, 1, 0], null, WHITE);
-        else quad(G, 'paint', [ccx - 1.4, y, ccz + a - 0.22], [ccx - 1.4, y, ccz + a + 0.22], [ccx + 1.4, y, ccz + a + 0.22], [ccx + 1.4, y, ccz + a - 0.22], [0, 1, 0], null, WHITE);
+      const c = crossH + 1.8, ccx = X + ux * c, ccz = Z + uz * c;
+      // zebra stripes, each lying on the surface (G6); an arterial gets the wider "ladder" crossing
+      const art = (along ? ix : iz).art, sw = art ? 0.5 : 0.44, sl = art ? 1.7 : 1.4, step = art ? 1.0 : 0.9;
+      for (let a = -armH + 0.6; a <= armH - 0.6; a += step) {
+        if (along) stripe(G, ccx + a, ccz - sl, ccx + a, ccz + sl, sw, WHITE);
+        else stripe(G, ccx - sl, ccz + a, ccx + sl, ccz + a, sw, WHITE);
+      }
+      if (art) for (const o of [-sl - 0.1, sl + 0.1]) { // ladder rails
+        if (along) stripe(G, ccx - armH + 0.4, ccz + o, ccx + armH - 0.4, ccz + o, 0.2, WHITE);
+        else stripe(G, ccx + o, ccz - armH + 0.4, ccx + o, ccz + armH - 0.4, 0.2, WHITE);
       }
       // stop line across the incoming (right-hand) lanes; right of the incoming heading = (-uz, ux)
       const s = crossH + 3.4, rx = -uz, rz = ux, sx = X + ux * s, sz = Z + uz * s;
-      const a0 = 0.3, a1 = armH - 0.3;
-      const p = (a, o) => [sx + rx * a + ux * o, y, sz + rz * a + uz * o];
-      quad(G, 'paint', p(a0, -0.25), p(a1, -0.25), p(a1, 0.25), p(a0, 0.25), [0, 1, 0], null, WHITE);
+      stripe(G, sx + rx * 0.3, sz + rz * 0.3, sx + rx * (armH - 0.3), sz + rz * (armH - 0.3), 0.5, WHITE);
+      if (armH > 6 && (along ? ix : iz).art) { // turn arrows in the incoming lanes at signalised arterial approaches
+        for (const lane of [2.25, 5.55]) {
+          const bx = X + ux * (s + 6) + rx * lane, bz = Z + uz * (s + 6) + rz * lane;
+          stripe(G, bx + ux * 2.4, bz + uz * 2.4, bx + ux * 0.6, bz + uz * 0.6, 0.18, WHITE); // the shaft (pointing at the node)
+          const hx2 = bx + ux * 0.6, hz2 = bz + uz * 0.6, tipx = bx - ux * 0.5, tipz = bz - uz * 0.5;
+          const yh = streetY(hx2, hz2) + PAINT_LIFT, yt = streetY(tipx, tipz) + PAINT_LIFT;
+          quadUp(G, 'paint', [[hx2 + rx * 0.45, yh, hz2 + rz * 0.45], [tipx, yt, tipz], [tipx, yt, tipz], [hx2 - rx * 0.45, yh, hz2 - rz * 0.45]], null, WHITE);
+        }
+      }
     }
     const signal = ix.art || iz.art || (ix.lanes.length === 2 && iz.lanes.length === 2);
     const px = X - (hx + 1.3), pz = Z - (hz + 1.3), py = hAt(px, pz);
@@ -968,9 +1197,9 @@ export function createGen(THREE, seed, region) {
       if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 2.9, 0, 1.6, 0.34, 1, cellX, 16);
       if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.25, 0, 1.6, 0.34, 1, cellZ, 16);
     }
-    for (let k = 0; k < 2; k++) { // manholes in the lanes
+    for (let k = 0; k < 2; k++) { // manholes in the lanes: flush discs
       const [ux, uz] = arms[k], o = (ux === 0 ? hz : hx) + 8 + rr() * 20, mx = X + ux * o + uz * 1.8, mz = Z + uz * o - ux * 1.8;
-      tpl(G, 'trim', T.cyl, mx, streetY(mx, mz) + 0.02, mz, 0, 0.7, 0.03, [col('#3a3a3a'), C0, C0]);
+      manhole(G, mx, mz);
     }
   }
 
@@ -1033,9 +1262,7 @@ export function createGen(THREE, seed, region) {
         if (!okSide(x, z)) continue;
         // drive on the right: on an x-line +x side faces +z; on a z-line -z side faces +x
         const rot = kind === 0 ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side < 0 ? 0 : Math.PI);
-        const y = streetY(x, z) - 0.02;
-        tpl(G, 'trim', T.pcar, x, y, z, rot, 1, 1, [pickOf(rr, PCAR), col('#1c2228'), col('#141414')]);
-        pushS(G, x, z, rot, 2.2, 0.95);
+        parkedCar(G, x, null, z, rot, rr, dist);
         budget.pcars--;
       }
     }
@@ -1164,7 +1391,7 @@ export function createGen(THREE, seed, region) {
         B('trim', a * d * 0.32, 0.08, b * w * 0.32, 2.2, 0.5, 2.2, mix3(CONCRETE, TERRA, 0.3));
         B('trim', a * 8, 0.5, b * 1.0 * 6.5, 1.8, 0.06, 0.5, col('#6a4a32')); // benches
       }
-      building(G, r, x + d * 0.3, y, z - w * 0.3, 0, 6, 6, 'shop', 1, 1, false); // a kiosk
+      BLD(G, r, x + d * 0.3, y, z - w * 0.3, 0, 6, 6, 'shop', 1, 1, false); // a kiosk
       return;
     }
     if (L.kind === 'parking') {
@@ -1176,14 +1403,13 @@ export function createGen(THREE, seed, region) {
           B('paint', rx, 0.07, t, 5.4, 0.01, 0.1, WHITE);
           if (r() < 0.6 && t + 2.7 < w / 2 - 2.5) {
             const cz = z + t + 1.35, cx2 = x + rx;
-            tpl(G, 'trim', T.pcar, cx2, y + 0.06, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, 1, 1, [pickOf(r, PCAR), col('#1c2228'), col('#141414')]);
-            pushS(G, cx2, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, 2.2, 0.95);
+            parkedCar(G, cx2, y + 0.06, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, r, 'lot');
           }
         }
         if (k % 2 === 0) { B('trim', rx, 0, 0, 0.2, 7.5, 0.2, METAL); B('neon', rx, 7.5, 0, 0.6, 0.2, 0.6, LAMP); }
       }
       for (const a of [-1, 1]) { tpl(G, 'props', T.hedge, x + a * (d / 2 - 0.5), y, z, 0, 1, 1, [C0, col(0x46703a), C0], 0.5, w - 2); }
-      building(G, r, x - d / 2 + 5, y, z + w / 2 - 5, 0, 7, 6, 'shop', -1, 1, false); // the pay booth / corner store
+      BLD(G, r, x - d / 2 + 5, y, z + w / 2 - 5, 0, 7, 6, 'shop', -1, 1, false); // the pay booth / corner store
       return;
     }
     // gas station: canopy on four pillars over two pump islands, a shop at the back, a price sign
@@ -1200,7 +1426,7 @@ export function createGen(THREE, seed, region) {
       for (const t of [-1.6, 1.6]) B('trim', f * d * 0.12, 0.2, b + t, 0.6, 1.6, 0.8, pickOf(r, [col('#d8382a'), WHITE]));
       pushS(G, x + f * d * 0.12, z + b, 0, 0.7, 3.1);
     }
-    building(G, r, x - f * (d / 2 - 6.5), y, z, 0, Math.min(14, w - 4), 10, 'shop', f, 1, true);
+    BLD(G, r, x - f * (d / 2 - 6.5), y, z, 0, Math.min(14, w - 4), 10, 'shop', f, 1, true);
     B('trim', f * (d / 2 - 1.5), 0, w / 2 - 2, 0.3, 6, 0.3, DARK);
     B('trim', f * (d / 2 - 1.5), 4.5, w / 2 - 2, 0.4, 2.4, 2.2, WHITE);
     atlasQuad(G, 'sign', x + f * (d / 2 - 1.28), y, z + w / 2 - 2, 0, 0, 5.1, 0, 2.0, 1.0, f, (r() * 16) | 0, 4);
@@ -1338,8 +1564,11 @@ export function createGen(THREE, seed, region) {
     cityNode(G, rr, cx, cz);
     if (dist === 'water' || dist === 'hills') return;
     const pk = W.parkAt(cx, cz);
-    if (pk) { parkChunk(G, rr, cx, cz, ox, oz, pk === 2, sample); return; }
-    if (dist === 'park') { parkChunk(G, rr, cx, cz, ox, oz, false, sample); return; }
+    if (pk || dist === 'park') {
+      parkChunk(G, rr, cx, cz, ox, oz, pk === 2, sample);
+      if (PARKD) PARKD(G, rr, { cx, cz, ox, oz, big: pk === 2, y: (lx, lz) => hBuf[sample(lx, lz)] });
+      return;
+    }
     // lots of the cell this chunk lies in, whose centre is in this chunk
     let sx = W.GRID.SX, bi = Math.floor(ox / sx);
     const bj = Math.floor(oz / W.GRID.SZ);
@@ -1351,7 +1580,7 @@ export function createGen(THREE, seed, region) {
       const y = lotOK(L);
       if (y === false) continue;
       const r = mulberry32(L.seed);
-      if (L.kind === 'plaza' || L.kind === 'parking' || L.kind === 'gas') { special(G, r, L, y); continue; }
+      if (L.kind === 'plaza' || L.kind === 'parking' || L.kind === 'gas') { SPEC(G, r, L, y); continue; }
       if (L.kind === 'yard') { // a fenced yard with trailers
         box(G, 'trim', L.x, y, L.z, L.rot, 0, 0, 0, L.d, 0.05, L.w, mix3(CONCRETE, ASPHALT, 0.5), null, { ao: false });
         for (let k = 0; k < 3; k++) {
@@ -1361,7 +1590,7 @@ export function createGen(THREE, seed, region) {
         }
         { // the yard office at the street end
           const cs = Math.cos(L.rot), sn = Math.sin(L.rot), lz = L.w / 2 - 6, X = L.x + lz * sn, Z = L.z + lz * cs;
-          building(G, r, X, y, Z, L.rot, 9, Math.min(10, L.d - 2), 'shop', L.front, 1, false);
+          BLD(G, r, X, y, Z, L.rot, 9, Math.min(10, L.d - 2), 'shop', L.front, 1, false);
         }
         continue;
       }
@@ -1371,7 +1600,7 @@ export function createGen(THREE, seed, region) {
         const dd = Math.max(8, d - 8), cs = Math.cos(L.rot), sn = Math.sin(L.rot), off = L.front * (d / 2 - dd / 2 - 2);
         bx = L.x + off * cs; bz = L.z - off * sn; d = dd; w = Math.max(7, w - 3);
       }
-      building(G, r, bx, y, bz, L.rot, w, d, kind, L.front, L.hm, true);
+      BLD(G, r, bx, y, bz, L.rot, w, d, kind, L.front, L.hm, true);
       if (kind === 'house' && budget.trees-- > 0) {
         const cs = Math.cos(L.rot), sn = Math.sin(L.rot), lx = L.front * (L.d / 2 - 1.5), lz = w * 0.4;
         tpl(G, 'props', cStreetTree(r()), L.x + lx * cs + lz * sn, y, L.z - lx * sn + lz * cs, r() * 6, 0.8, 0.7 + r() * 0.3, treeCols(r()), r());
@@ -1468,6 +1697,29 @@ export function createGen(THREE, seed, region) {
     }
   }
 
+  // a legacy cross street off the boulevard (outside the box): 4 m steps that follow the ground from the
+  // boulevard's edge (flush with it) out to 78 m, ending in a kerb; none at all where the ground is steep (G7)
+  const _lq = W.Q();
+  function legacyStub(G, RP, sb, side) {
+    const yAt = (x, z) => { const h0 = W.heightAt0(x, z, _lq), lift = 0.2 * sstep(FLAT + 31, FLAT, _lq.d); return Math.max(h0, W.heightAt(x, z)) + 0.05 + lift; };
+    const rows = [];
+    for (let lt = ROAD_EDGE; lt <= 78.01; lt += 4) {
+      const a = RP(sb - 5.2, side * lt), b = RP(sb + 5.2, side * lt);
+      if (W.heightAt0(a.x, a.z, _lq) < WATER + 0.6 || W.heightAt0(b.x, b.z, _lq) < WATER + 0.6) break;
+      const ya = lt === ROAD_EDGE ? a.y + 0.03 : yAt(a.x, a.z), yb = lt === ROAD_EDGE ? b.y + 0.03 : yAt(b.x, b.z);
+      if (Math.abs(ya - yb) > 0.08 * 10.4) return;
+      if (rows.length && (Math.abs(ya - rows[rows.length - 1][1]) > 0.08 * 4 || Math.abs(yb - rows[rows.length - 1][3]) > 0.08 * 4)) return;
+      rows.push([a, ya, b, yb, lt]);
+    }
+    if (rows.length < 3) return;
+    for (let r = 0; r + 1 < rows.length; r++) {
+      const [a, ya, b, yb, la] = rows[r], [c, yc, d, yd, lb] = rows[r + 1];
+      quadUp(G, 'road2', [[a.x, ya, a.z], [b.x, yb, b.z], [d.x, yd, d.z], [c.x, yc, c.z]], [[0, la / 8], [1, la / 8], [1, lb / 8], [0, lb / 8]], WHITE);
+    }
+    const [c, yc, d, yd] = rows[rows.length - 1], h = Math.atan2(d.x - c.x, d.z - c.z);
+    box(G, 'trim', (c.x + d.x) / 2, Math.min(yc, yd) - 0.05, (c.z + d.z) / 2, h, 0, 0, 0, 0.3, 0.2 + Math.abs(yc - yd), 10.6, KERB, null, { ao: false });
+  }
+
   function sfSegment(G, k, i0, i1, s0, s1, lights) {
     const RP = (s, lat) => W.roadPoint(s, lat);
     // ---- sidewalks (curb + slab), with gaps at cross streets
@@ -1508,10 +1760,8 @@ export function createGen(THREE, seed, region) {
       }
       for (const side of [-1, 1]) {
         if (!W.citySide(pc.z, side)) continue;
-        if (legacy) {
-          const a = RP(sb - 5.2, side * ROAD_EDGE), b = RP(sb + 5.2, side * ROAD_EDGE), c = RP(sb + 5.2, side * 78), d = RP(sb - 5.2, side * 78);
-          quad(G, 'road2', [a.x, a.y + 0.02, a.z], [b.x, b.y + 0.02, b.z], [c.x, c.y - 0.1, c.z], [d.x, d.y - 0.1, d.z], [0, 1, 0], null, WHITE);
-        } else if (!crossOn(side) || !W.xingSig(m)) continue; // the grid's own pavement reaches the kerb; poles only at signals
+        if (legacy) legacyStub(G, RP, sb, side);
+        else if (!crossOn(side) || !W.xingSig(m)) continue; // the grid's own pavement reaches the kerb; poles only at signals
         // signal pole on the near-side corner, arm reaching over the lanes
         const sg = RP(sb - side * (xh + 2.2), side * (ROAD_EDGE + 0.8));
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, 0, 0, 0, 0.22, 6.2, 0.22, DARK, null, { ao: false });
@@ -1688,7 +1938,7 @@ export function createGen(THREE, seed, region) {
           if (W.baseH(p.x, p.z) < 0.9) continue;
           if (W.landmarkNear(p.x, p.z, Math.max(lot.w, lot.d) / 2)) continue; // a landmark stands here
           const r = mulberry32(lot.seed);
-          building(G, r, p.x, p.y + 0.17, p.z, p.h, lot.w, lot.d, lot.kind, side, 1, true);
+          (W.inBox(p.x, p.z) ? BLD : building)(G, r, p.x, p.y + 0.17, p.z, p.h, lot.w, lot.d, lot.kind, side, 1, true); // the legacy road outside the box keeps its look (O9)
           if (lot.kind === 'house') {
             const q = W.roadPoint(lot.s + lot.w / 2 + 2.5, side * (SETBACK + 3));
             tpl(G, 'props', streetTree(r()), q.x, q.y, q.z, r() * 6, 0.85, 0.75 + r() * 0.3, treeCols(r()), r());
@@ -1707,5 +1957,34 @@ export function createGen(THREE, seed, region) {
     LM.build(G, L);
     return { L, ...G.out() };
   }
-  return { world: W, chunk, segment, landmark, T };
+  // ---------------------------------------------------------------------------
+  // The shared context for B2's city-build.js (buildings, rooftops, specials, park dressing).
+  // Anything it does not return falls back to the legacy code above.
+  // ---------------------------------------------------------------------------
+  const ctx = {
+    THREE, W, seed, region, CA, SF, MIA, CHI, NY, TEMP, isCA: CA, isSF: MIA, isCHI: !!CHI, isNY: !!NY, K, S,
+    quad, box, tpl, bake, ball, stick, sign, atlasQuad, col, mix3, mul3, pickOf, mulberry32, clamp, lerp, sstep, smooth, noise,
+    T, LT, FACADE, facadeUV, DECO, CONDO, TOWER, MASONRY, BROWN, HOUSE, ACCENT, NEON, WHITE, CONCRETE, DARK, TERRA, METAL, LAMP, RED, GREEN, AMBER, OFF,
+    SAND, WETSAND, LAWN, LAWN2, PLAZA, ASPHALT, WALK, UNDER, MUD, KERB, YEL, RAILC, PCAR, C0, SIGN_WORDS,
+    pushS, pushFoot: (G, x, z, rot, hx, hz) => G.foot.push(x, z, rot, hx, hz), hAt, streetY, streetSurfaceY: W.streetSurfaceY, parkedCar,
+    treeCols, streetTree, parkTree, cStreetTree, cParkTree, LM,
+    building: (...a) => BLD(...a), rooftop: (...a) => ROOF(...a), special: (...a) => SPEC(...a),
+    legacy: { building, rooftop, special, parkChunk },
+  };
+  let CB = {};
+  try { CB = (CBM.makeCityBuild && CBM.makeCityBuild(ctx)) || {}; } catch (e) { console.warn('gen.js: makeCityBuild failed, using legacy buildings:', e && e.message); CB = {}; }
+  // a throw inside B2's code falls back to the legacy builder for that call (logged once) instead of losing the chunk
+  const warned = new Set();
+  const guard = (name, fn, legacy) => (typeof fn !== 'function' ? legacy : (...a) => {
+    try { return fn(...a); } catch (e) {
+      if (!warned.has(name)) { warned.add(name); console.warn(`gen.js: city-build ${name} threw, using legacy:`, e && e.message); }
+      return legacy ? legacy(...a) : undefined;
+    }
+  });
+  const BLD = guard('building', CB.building, building);
+  const ROOF = guard('rooftop', CB.rooftop, rooftop);
+  const SPEC = guard('special', CB.special, special);
+  const PARKD = typeof CB.parkDressing === 'function' ? guard('parkDressing', CB.parkDressing, null) : null;
+  void ROOF;
+  return { world: W, chunk, segment, landmark, T, ctx };
 }

@@ -291,6 +291,31 @@ async function newChecks(page, tag, mobile) {
   await page.keyboard.press('KeyB'); await waitFrames(page, 2);
 }
 
+// ---- B4 graphics + features: post passes per device, weather modes, hidden spots
+async function featureChecks(page, tag, mobile) {
+  const post = await page.evaluate(() => window.__game.post());
+  check(`${tag}: post passes match the device (AO ${mobile ? 'off' : 'on'}, FXAA on)`, post.fxaa && post.ao === !mobile, JSON.stringify(post));
+  const spots = await page.evaluate(() => window.__game.features.spotCount());
+  check(`${tag}: hidden spots are placed (≥ 20)`, spots.total >= 20, `${spots.found}/${spots.total}`);
+  const got = await page.evaluate(() => {
+    const g = window.__game, s = g.features.spots().find((q) => !q.found); if (!s) return null;
+    g.setAuto(false); g.setPlayer({ x: s.x, z: s.z, h: 0 }); return s.id;
+  });
+  await waitFrames(page, 12);
+  const after = await page.evaluate((id) => ({ n: window.__game.features.spotCount().found, hud: document.getElementById('spots').textContent, f: window.__game.features.spots().find((q) => q.id === id) }), got);
+  check(`${tag}: driving onto a hidden spot collects it`, !!got && after.n === spots.found + 1 && after.f.found && after.hud.includes(`${after.n}/`), `${after.hud}`);
+  await page.evaluate(() => { window.__game.features.resetSpots(); window.__game.returnToRoad(); window.__game.setAuto(true); });
+  if (mobile) return;
+  const modes = [];
+  for (let i = 0; i < 5; i++) { await page.keyboard.press('KeyI'); await waitFrames(page, 3); modes.push(await page.evaluate(() => window.__game.weather().mode)); }
+  check(`${tag}: I cycles the weather (clear, rain, storm, fog, auto)`, modes.join(',') === 'clear,rain,storm,fog,auto', modes.join(','));
+  await page.evaluate(() => window.__game.setWeatherMode(3));
+  await page.waitForFunction(() => window.__game.weather().storm > 0.6, null, { timeout: 120000 }).catch(() => {});
+  const w = await page.evaluate(() => window.__game.weather());
+  check(`${tag}: thunderstorm mode builds a storm with rain`, w.storm > 0.6 && w.rain > 0.3, `storm ${w.storm.toFixed(2)}, rain ${w.rain.toFixed(2)}`);
+  await page.evaluate(() => window.__game.setWeatherMode(0));
+}
+
 async function run(browser, base, region, device) {
   const mobile = device === 'mobile';
   const ctx = await browser.newContext(mobile
@@ -455,6 +480,8 @@ async function run(browser, base, region, device) {
     check(`${tag}: clicking the map sets a destination`, !!wp && Number.isFinite(wp.x) && Number.isFinite(wp.z));
     const snap = await page.evaluate(() => { const g = window.__game, w = g.waypoint(); if (!w) return null; const sp = g.world.nearestStreetPoint(w.x, w.z), q = g.world.roadQuery(w.x, w.z, g.world.Q()); return { st: sp ? Math.hypot(sp.x - w.x, sp.z - w.z) : 1e9, road: q.d, label: w.label }; });
     check(`${tag}: the destination is on a street (so arriving can fire)`, !!snap && (!!snap.label || snap.st < 1 || snap.road < 8), snap ? `${snap.label || ''} street ${snap.st.toFixed(1)} m, boulevard ${snap.road.toFixed(1)} m` : 'none');
+    const rt = await page.evaluate(() => { const r = window.__game.features.route(); return r && { n: r.n, approx: r.approx, ms: r.ms }; });
+    check(`${tag}: a GPS route leads to the destination`, !!rt && rt.n >= 2, rt ? `${rt.n} points${rt.approx ? ' (straight-line fallback: world.route missing)' : ''}, ${rt.ms.toFixed(1)} ms` : 'none');
     await page.keyboard.press('KeyB');
     await page.waitForTimeout(400);
     const after = await page.evaluate(() => ({ st: window.__game.state(), beacon: window.__game.beacon.visible, hud: !document.getElementById('wp').hidden && document.getElementById('wpDist').textContent }));
@@ -572,6 +599,7 @@ async function run(browser, base, region, device) {
   await page.screenshot({ path: path.join(OUT, `${tag}-knockdown.png`) });
 
   await newChecks(page, tag, mobile);
+  await featureChecks(page, tag, mobile);
 
   const fps = await page.evaluate(async () => { const f0 = window.__game.stats.frames; await new Promise((r) => setTimeout(r, 2000)); return (window.__game.stats.frames - f0) / 2; });
   console.log(`  · ${fps.toFixed(1)} fps in headless software rendering (not representative of a real GPU)`);

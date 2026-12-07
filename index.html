@@ -27,6 +27,7 @@
   <button data-act="cam">Camera<span class="v"></span><kbd>C</kbd></button>
   <button data-act="time">Time of day<span class="v"></span><kbd>T</kbd></button>
   <button data-act="season">Season<span class="v"></span><kbd>Z</kbd></button>
+  <button data-act="weather">Weather<span class="v"></span><kbd>I</kbd></button>
   <button data-act="look">Look<span class="v"></span><kbd>X</kbd></button>
   <button data-act="photo">Photo mode<kbd>F</kbd></button>
   <div class="m-sep"></div>
@@ -47,6 +48,7 @@
   <div id="info"><span id="mode">auto</span><span id="dist">0.0 mi</span></div>
   <div id="coords" hidden></div>
   <div id="wp" hidden><i id="wpArrow">▲</i><span id="wpDist"></span></div>
+  <div id="spots" hidden title="Hidden spots found"></div>
 </div>
 
 <div id="mapwrap" class="hidden"><canvas id="map" title="Tap or press O: change range"></canvas><div id="mapStreet"></div></div>
@@ -104,6 +106,7 @@
   <div class="g-list" id="gList"></div>
 </div>
 <div id="toast" class="hidden"></div>
+<div id="dcard" class="hidden" aria-live="polite"><small id="dcardCity"></small><b id="dcardName"></b><span id="dcardLine"></span></div>
 <div id="chase" class="hidden"><span class="lbl">Police chase</span><i><span id="chaseBar"></span></i><span id="chaseMsg"></span></div>
 <div id="bigmsg" class="hidden"></div>
 
@@ -117,6 +120,7 @@
     <tr><td>E</td><td>Auto-drive on/off</td></tr>
     <tr><td>C</td><td>Camera: chase · driver · cinematic</td></tr>
     <tr><td>Z / Shift+Z</td><td>Next season / seasons cycle by themselves</td></tr>
+    <tr><td>I</td><td>Weather: auto · clear · rain · thunderstorm · fog</td></tr>
     <tr><td>T / Y</td><td>Time of day / day cycle</td></tr>
     <tr><td>X</td><td>Look: cinematic · poster · riso</td></tr>
     <tr><td>F</td><td>Photo mode (Enter saves a PNG)</td></tr>
@@ -124,7 +128,8 @@
     <tr><td>L / J</td><td>Headlights auto/on/off / horn</td></tr>
     <tr><td>V</td><td>Garage: ten cars, paint</td></tr>
     <tr><td>M</td><td>Menu (Esc closes it)</td></tr>
-    <tr><td>B / Shift+B</td><td>City map: drag, scroll, click to set a destination / minimap on/off</td></tr>
+    <tr><td>B / Shift+B</td><td>City map: drag, scroll, click to set a destination (a GPS route shows on the maps and the road) / minimap on/off</td></tr>
+    <tr><td>◆ (HUD)</td><td>Hidden spots found in this city: drive within 4 m of a glowing token to collect it</td></tr>
     <tr><td>O</td><td>Minimap range: 0.3 mi · 0.7 mi · 1.9 mi (or tap the minimap)</td></tr>
     <tr><td>In the city map</td><td>Arrows/WASD pan (Shift faster) · +/− zoom · 0 whole city · C/Space centre on the car · L legend</td></tr>
     <tr><td>Q / Shift+V</td><td>Radio / all sound</td></tr>
