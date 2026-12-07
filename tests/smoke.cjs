@@ -266,7 +266,7 @@ async function newChecks(page, tag, mobile) {
   check(`${tag}: cached map draw is fast`, cost < 30, `${cost.toFixed(1)} ms mean`);
   // the tile cache settles: every tile in view gets baked and stays (no evict / re-bake loop)
   const thr = await page.evaluate(async () => {
-    const g = window.__game, f0 = g.stats.frames, t0 = performance.now(); g.mapZoom(1.2, undefined, undefined, true);
+    const g = window.__game, f0 = g.stats.frames, t0 = performance.now(); g.mapZoom(1.2, undefined, undefined, true); g.drawBigMap(); // the draw queues the tiles in view; then wait for them
     while (g.mapStats().queue > 0 && g.stats.frames < f0 + 240 && performance.now() - t0 < 120000) await new Promise((r) => setTimeout(r, 50));
     const q1 = g.mapStats().queue; g.drawBigMap(); return { q: q1, q2: g.mapStats().queue, frames: g.stats.frames - f0, tiles: g.mapStats().tiles };
   });
