@@ -480,16 +480,16 @@ export function makeCityBuild(ctx) {
     },
     // ------------------------------------------------------------ one-storey retail row (LA strip mall with pole sign)
     shop(G, F, r, w, d, f, hMul, hero) {
-      const B = F.B, H = TEMP ? 4.9 + ((r() * 2) | 0) * 3.2 : 4.8, c = vary(r, pal(r, 'shop', 'deco'), 0.05);
-      B('facade_deco', 0, 0, 0, d, H, w, c, H > 5 ? facadeUV('deco', r) : [0, 0, 0.02, 0.98]);
+      const B = F.B, H = TEMP ? 5.4 + ((r() * 2) | 0) * 3.2 : 5.3, c = vary(r, pal(r, 'shop', 'deco'), 0.05);
+      B('facade_deco', 0, 0, 0, d, H, w, c, H > 6 ? facadeUV('deco', r) : [0, 0, 0.02, 0.98]);
       B('trim', 0, H, 0, d + 0.3, 1.1, w + 0.3, TEMP ? mix3(c, LIME, 0.4) : mul3(c, 1.06), null, { ao: false, topColor: roofTone(c) }); // parapet / false front
       B('trim', f * (d / 2 + 0.2), H + 0.85, 0, 0.4, 0.25, w + 0.4, TEMP ? mix3(c, IRON, 0.4) : WHITE, null, NA); // coping
       if (hero || r() < 0.5) roofClutter(G, F, r, H, d - 1, w - 1, { n: 1 + ((r() * 2) | 0), bulk: 0, billboard: CA ? 0.35 : 0.2 });
       const units = Math.max(1, Math.round(w / 8)), uw = w / units;
       for (let i = 0; i < units; i++) {
         const uz = -w / 2 + uw * (i + 0.5);
-        shopFront(G, F, r, f, d / 2, uw - 0.5, 0, 3.6, { awning: r() < (TEMP ? 0.55 : 0.7), shutter: TEMP, zc: uz });
-        sign(G, F.x, F.y, F.z, F.rot, f * (d / 2 + 0.25), 2.96, uz, Math.min(uw - 1.4, 5.0), 0.62, f, (r() * 16) | 0);
+        shopFront(G, F, r, f, d / 2, uw - 0.5, 0, 4.0, { awning: r() < (TEMP ? 0.55 : 0.7), shutter: TEMP, zc: uz });
+        sign(G, F.x, F.y, F.z, F.rot, f * (d / 2 + 0.25), 3.36, uz, Math.min(uw - 1.4, 5.0), 0.62, f, (r() * 16) | 0);
       }
       if (CA && hero && r() < 0.4 && w > 14) { // a pole sign at the street corner
         const pz = (r() < 0.5 ? -1 : 1) * (w / 2 - 0.8), px = f * (d / 2 + 1.2), ph = 6.5 + r() * 2;
@@ -548,11 +548,11 @@ export function makeCityBuild(ctx) {
       const rows = Math.max(1, Math.floor((d - 8) / 13));
       for (let k = 0; k < rows; k++) {
         const rx = -d / 2 + 6.5 + k * 13 + 3, rot = Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, back = k & 1 ? 1 : -1;
-        for (let t = -w / 2 + 2.5; t < w / 2 - 2.5; t += 2.7) {
-          B('paint', rx, 0.07, t, 5.4, 0.01, 0.1, WHITE);
-          if (t + 2.7 < w / 2 - 2.5) {
-            B('trim', rx + back * 2.25, 0.07, t + 1.35, 0.25, 0.14, 1.6, CONCRETE); // wheel stop
-            if (r() < 0.62) parkCar(G, r, x + rx - back * 0.1, y + 0.06, z + t + 1.35, rot);
+        for (let t = -w / 2 + 2.5; t < w / 2 - 2.5; t += 3.0) { // 3.0 x 6.0 m bays (the parked fleet is 1.15x)
+          B('paint', rx, 0.07, t, 6.0, 0.01, 0.1, WHITE);
+          if (t + 3.0 < w / 2 - 2.5) {
+            B('trim', rx + back * 2.6, 0.07, t + 1.5, 0.25, 0.14, 1.6, CONCRETE); // wheel stop
+            if (r() < 0.62) parkCar(G, r, x + rx - back * 0.1, y + 0.06, z + t + 1.5, rot);
           }
         }
         if (k % 2 === 0) { // a light pole with two heads

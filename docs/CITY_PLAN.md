@@ -431,3 +431,26 @@ bold are kept as they are. Heights refer to `city-build.js` kinds: `tower` (glas
     GPU memory. Keep mobile at half size.
 11. **O1 on the slower host.** `createGen` is already 165 ms against 150 on this host for HEAD. That is
     pre-existing and must not be blamed on this change. Compare against a HEAD run.
+
+## 6. Implementation status (phase 2)
+
+Done as planned: the `CITY` box (−640 … 9600 × 6720), the 128 m lattice for ca/sf/chi, the street profiles
+(ART 10.0/8.7, LOC2 5.6/4.3, LOC4 6.8 with lanes 1.7/5.1), `K.WALK` 3.6 m sidewalks with a 1.2 m lawn verge in
+residential and beach streets, kerb 0.15 m, parked fleet ×1.15 on 7.0 m stalls (3.0 × 6.0 m lot bays), NPC
+traffic ×1.08, residential lots, the §3 districts/water/parks (new jitter from `hash2`), the moved cycle-0
+landmarks, hidden-spot spread, the 384-name sign atlas, and the test changes (O2 ≥ 58 km², O9 window from
+z 10400, O10 ≤ 384, O17 corner-to-corner leg, new O18).
+
+Differences from the plan, found while implementing:
+- **Legacy back streets** outside the box keep their 5.2 m profile (`LEG4`) so the O9 legacy world is unchanged;
+  only their lane centres move inside it (1.3 / 3.9 m), which fixes the same kerb bug there.
+- **Later-cycle landmarks** inside the box are not slid with the cycle's shift (that pushed LA's into the O9
+  segment window); they queue 350 m apart just past the box and are dropped if that runs into the next cycle.
+  Counts: ca 19, sf 18, chi 21, ny 21 (smoke needs ≥ 18).
+- **Wide cells** (the 128 m lattice) build core towers per 64 m slice, as NY already did, and keep special lots
+  (parking, plaza, gas) to one slice: otherwise a 100 m footprint appears (O3 half > 45).
+- **Ground floors**: only the one-storey retail `shop` kind gets the 4.0 m storefront (and 5.3 m height); deco and
+  condo heroes keep 3.1 m because their facade textures assume 3.2–3.4 m floors.
+- **NPC scale** is applied in `game.js` on the rig root before `carHalf()` (not in traffic-cars.js).
+- **Signal heads** hang at 4.6 m (15 ft) clearance; the 10 m arterials put them over the lanes (O14).
+- **Paint lift** 0.022 → 0.026 m, and crossing / overlapping park-path pieces are stepped 3.5 cm (O16).

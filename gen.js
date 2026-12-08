@@ -20,6 +20,7 @@ export const SIGN_WORDS = ['HOTEL', 'CAFE', 'MOTEL', 'BAR', 'SURF', 'TACOS', 'DE
 
 export function createGen(THREE, seed, region) {
   const W = createWorld(seed, region);
+  const SROWS = Math.max(16, Math.ceil(W.signNames().length / 16)); // street-sign atlas rows (game.js SIGN_ROWS)
   const { CA, SF, MIA, CHI, NY, noise, road } = W;
   const TEMP = CHI || NY; // four seasons, brick and limestone, street trees instead of palms
   const { ROAD_HALF, ROAD_EDGE, FLAT, STEP, WATER, CHUNK, RES, SEG, BLOCK, SIDEWALK, SETBACK } = K;
@@ -277,9 +278,9 @@ export function createGen(THREE, seed, region) {
     const zA = lz + front * width / 2, zB = lz - front * width / 2; // keep the text reading left-to-right
     quad(G, 'sign', P(lx, y0, zA), P(lx, y0, zB), P(lx, y0 + height, zB), P(lx, y0 + height, zA), n, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], WHITE);
   }
-  function atlasQuad(G, name, x, y, z, rot, lx, y0, lz, width, height, front, cell, n) {
+  function atlasQuad(G, name, x, y, z, rot, lx, y0, lz, width, height, front, cell, n, rows = n) {
     const cs = Math.cos(rot), sn = Math.sin(rot), P = (px, py, pz) => [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs];
-    const c = cell % n, rr = (cell / n) | 0, u0 = c / n, u1 = (c + 1) / n, v0 = 1 - (rr + 1) / n, v1 = 1 - rr / n;
+    const c = cell % n, rr = (cell / n) | 0, u0 = c / n, u1 = (c + 1) / n, v0 = 1 - (rr + 1) / rows, v1 = 1 - rr / rows;
     const nn = [front * cs, 0, -front * sn], zA = lz + front * width / 2, zB = lz - front * width / 2;
     quad(G, name, P(lx, y0, zA), P(lx, y0, zB), P(lx, y0 + height, zB), P(lx, y0 + height, zA), nn, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], WHITE);
   }
@@ -695,8 +696,8 @@ export function createGen(THREE, seed, region) {
       // the plates name the two streets that meet here, as the map does (a street not on the map, or with no plate in the atlas, gets none)
       const cellX = W.edgeOn(0, cx, cz) || W.edgeOn(0, cx, cz - 1) ? W.signCell(0, cx, x, z) : -1;
       const cellZ = W.edgeOn(1, cx, cz) || W.edgeOn(1, cx - 1, cz) ? W.signCell(1, cz, x, z) : -1;
-      if (cellX >= 0) atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, cellX, 16);
-      if (cellZ >= 0) atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, cellZ, 16);
+      if (cellX >= 0) atlasQuad(G, 'streetsign', x, y, z, 0, 0, 4.2, 0, 1.6, 0.34, 1, cellX, 16, SROWS);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', x, y, z, Math.PI / 2, 0, 4.5, 0, 1.6, 0.34, 1, cellZ, 16, SROWS);
       for (let k2 = 0; k2 < 2; k2++) { // manhole covers in the lanes
         const mx = ox + 20 + rr() * 30, mz = oz + (rr() < 0.5 ? -1.8 : 1.8);
         if (okAt(mx - ox, 12) && gridPt(mx, mz) !== null) manhole(G, mx, mz);
@@ -821,6 +822,7 @@ export function createGen(THREE, seed, region) {
   const PC_GLASS = col('#1c2228'), PC_TYRE = col('#141414');
   // a parked car at (x, z) facing `rot` (local +x forward). y = null: stand on the street surface and pitch
   // to its grade (sampled at the wheelbase ends); otherwise stand flat at y (lots on a level plinth).
+  const PS = K.PARK_SCALE || 1;
   function parkedCar(G, x, y, z, rot, rr, dist = null) {
     let t = T.pcar, paint = null, hx = 2.2, hz = 0.95;
     if (T.pcars) {
@@ -829,18 +831,19 @@ export function createGen(THREE, seed, region) {
         if (p && p.i >= 0 && p.i < T.pcars.length && pcarTpl(p.i)) {
           t = T.pcars[p.i];
           if (p.color !== undefined && p.color !== null) paint = col(p.color);
-          if (p.hl) { hx = Math.min(3.0, p.hl); hz = Math.min(1.1, p.hw || 0.95); }
-          else if (p.spec && p.spec.L) { hx = Math.min(3.0, p.spec.L / 2); hz = Math.min(1.1, (p.spec.W || 1.8) / 2 + 0.05); }
+          if (p.hl) { hx = Math.min(3.45, p.hl * PS); hz = Math.min(1.27, (p.hw || 0.95) * PS); }
+          else if (p.spec && p.spec.L) { hx = Math.min(3.45, p.spec.L / 2 * PS); hz = Math.min(1.27, ((p.spec.W || 1.8) / 2 + 0.05) * PS); }
         }
       } catch (e) { t = T.pcar; }
     }
     if (!paint) paint = pickOf(rr, PCAR);
     let pitch = 0;
     if (y === null) {
-      const cs = Math.cos(rot), sn = Math.sin(rot), yF = streetY(x + 1.4 * cs, z - 1.4 * sn), yB = streetY(x - 1.4 * cs, z + 1.4 * sn);
-      y = (yF + yB) / 2 - 0.01; pitch = Math.atan2(yF - yB, 2.8);
+      const cs = Math.cos(rot), sn = Math.sin(rot), yF = streetY(x + 1.6 * cs, z - 1.6 * sn), yB = streetY(x - 1.6 * cs, z + 1.6 * sn);
+      y = (yF + yB) / 2 - 0.01; pitch = Math.atan2(yF - yB, 3.2);
     }
-    tpl(G, 'trim', t, x, y, z, rot, 1, 1, [paint, PC_GLASS, PC_TYRE], 0.5, 1, pitch);
+    const sc = t === T.pcar ? 1 : PS; // the baked fleet at K.PARK_SCALE; the legacy box fallback already has its own size
+    tpl(G, 'trim', t, x, y, z, rot, sc, sc, [paint, PC_GLASS, PC_TYRE], 0.5, sc, pitch);
     pushS(G, x, z, rot, hx, hz);
   }
   const hAt = (x, z) => W.heightAt(x, z, _q2);
@@ -875,14 +878,14 @@ export function createGen(THREE, seed, region) {
     return h;
   }
   // one 4 m (or shorter) kerb piece between two kerb-line points a, b (x,z street edge; xo,zo outer edge; y street)
-  const KR = 2.6, KH = 0.13, KERBTOP = col('#b8b2a8');
+  const KR = 2.6, KH = 0.15, KERBTOP = col('#b8b2a8');
   function kerbPiece(G, a, b) {
     const ya = a.y, yb = b.y, nx = a.xo - a.x, nz = a.zo - a.z, nl = Math.hypot(nx, nz) || 1, n = [-nx / nl, 0, -nz / nl], no = [nx / nl, 0, nz / nl];
     quadUp(G, 'trim', [[a.x, ya + KH, a.z], [b.x, yb + KH, b.z], [b.xo, yb + KH, b.zo], [a.xo, ya + KH, a.zo]], null, KERBTOP);
     quad(G, 'trim', [a.x, ya - 0.03, a.z], [b.x, yb - 0.03, b.z], [b.x, yb + KH, b.z], [a.x, ya + KH, a.z], n, null, KERB);
     quad(G, 'trim', [a.xo, ya - 0.08, a.zo], [b.xo, yb - 0.08, b.zo], [b.xo, yb + KH, b.zo], [a.xo, ya + KH, a.zo], no, null, KERB);
   }
-  const PAINT_LIFT = 0.022, TAPER = 12, MANHOLE = col('#3a3a3a');
+  const PAINT_LIFT = 0.026, TAPER = 12, MANHOLE = col('#3a3a3a');
   // a paint stripe from (x1,z1) to (x2,z2), w wide, lying on the street surface (sampled at both ends; G6)
   function stripe(G, x1, z1, x2, z2, w, colr) {
     const dx = x2 - x1, dz = z2 - z1, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * w / 2, nz = (dx / l) * w / 2, n = Math.max(1, Math.ceil(l / 2.2));
@@ -1082,11 +1085,13 @@ export function createGen(THREE, seed, region) {
         } else flushMed();
       } else if (info.lanes.length === 2) { // local-4
         for (const e of [-H + 0.35, H - 0.35]) paintL(e - 0.07, e + 0.07, WHITE);
-        if (((ta / 4) & 1) === 0) for (const e of [-K.LANE * 2, K.LANE * 2]) paintL(e - 0.07, e + 0.07, WHITE);
+        const lw = (info.lanes[0] + info.lanes[1]) / 2; // the lane divider, halfway between the lane centres
+        if (((ta / 4) & 1) === 0) for (const e of [-lw, lw]) paintL(e - 0.07, e + 0.07, WHITE);
         for (const e of [-0.14, 0.14]) paintL(e - 0.06, e + 0.06, YEL);
       } else { // local-2: a yellow centre line, parking lanes
         paintL(-0.07, 0.07, YEL);
-        for (const e of [-3.3, 3.3]) paintL(e - 0.06, e + 0.06, WHITE);
+        const pl = info.parking - 1.3; // the parking-lane line (2.6 m strips)
+        for (const e of [-pl, pl]) paintL(e - 0.06, e + 0.06, WHITE);
       }
     }
     flushRail(); flushMed();
@@ -1174,15 +1179,16 @@ export function createGen(THREE, seed, region) {
     const px = X - (hx + 1.3), pz = Z - (hz + 1.3), py = hAt(px, pz);
     const cellX = W.signCell(0, cx, X, Z), cellZ = W.signCell(1, cz, X, Z);
     if (signal) {
-      box(G, 'trim', px, py, pz, 0, 0, 0, 0, 0.2, 5.6, 0.2, DARK, null, { ao: false });
+      // heads hang with a 4.6 m (15 ft) clearance over the wider streets
+      box(G, 'trim', px, py, pz, 0, 0, 0, 0, 0.2, 6.0, 0.2, DARK, null, { ao: false });
       const armLen = Math.min(9, (ix.art ? hz : hx) + 1);
-      box(G, 'trim', px, py, pz, 0, armLen / 2, 5.4, 0, armLen, 0.14, 0.14, DARK, null, { ao: false });
+      box(G, 'trim', px, py, pz, 0, armLen / 2, 5.8, 0, armLen, 0.14, 0.14, DARK, null, { ao: false });
       for (const [hx2, hz2] of [[armLen * 0.55, 0], [armLen - 0.3, 0], [0, 0.3]]) {
-        box(G, 'trim', px + hx2, py + 4.2, pz + hz2, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
-        for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', px + hx2, py + 4.2 + dy - 0.1, pz + hz2 + 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
+        box(G, 'trim', px + hx2, py + 4.6, pz + hz2, 0, 0, 0, 0, 0.36, 1.0, 0.3, col('#2c3a2c'), null, { ao: false });
+        for (const [dy, c] of [[0.78, '#ff3b30'], [0.5, '#ffb000'], [0.22, '#30d158']]) box(G, 'neon', px + hx2, py + 4.6 + dy - 0.1, pz + hz2 + 0.16, 0, 0, 0, 0, 0.16, 0.16, 0.02, mul3(col(c), dy > 0.7 ? 1 : 0.25), null, { ao: false });
       }
-      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 3.4, 0, 1.6, 0.34, 1, cellX, 16);
-      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.75, 0, 1.6, 0.34, 1, cellZ, 16);
+      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 3.4, 0, 1.6, 0.34, 1, cellX, 16, SROWS);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.75, 0, 1.6, 0.34, 1, cellZ, 16, SROWS);
       pushS(G, px, pz, 0, 0.2, 0.2);
     } else {
       for (const [ux, uz] of arms) { // a stop sign on the right-hand corner of each arm
@@ -1194,8 +1200,8 @@ export function createGen(THREE, seed, region) {
         box(G, 'trim', sx, sy, sz, rot, 0, 2.3, 0.085, 0.5, 0.18, 0.01, WHITE, null, { ao: false });
       }
       box(G, 'trim', px, py, pz, 0, 0, 0, 0, 0.1, 3.4, 0.1, METAL, null, { ao: false });
-      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 2.9, 0, 1.6, 0.34, 1, cellX, 16);
-      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.25, 0, 1.6, 0.34, 1, cellZ, 16);
+      if (cellX >= 0) atlasQuad(G, 'streetsign', px, py, pz, 0, 0, 2.9, 0, 1.6, 0.34, 1, cellX, 16, SROWS);
+      if (cellZ >= 0) atlasQuad(G, 'streetsign', px, py, pz, Math.PI / 2, 0, 3.25, 0, 1.6, 0.34, 1, cellZ, 16, SROWS);
     }
     for (let k = 0; k < 2; k++) { // manholes in the lanes: flush discs
       const [ux, uz] = arms[k], o = (ux === 0 ? hz : hx) + 8 + rr() * 20, mx = X + ux * o + uz * 1.8, mz = Z + uz * o - ux * 1.8;
@@ -1213,7 +1219,7 @@ export function createGen(THREE, seed, region) {
       // trees and lamps at the kerb, every 16 m
       for (let t = 8; t < CHUNK; t += 16) {
         if (t < n0 + 7 || t > CHUNK - n1 - 7) continue;
-        const [x, z] = P(t, side * (H + 1.3));
+        const [x, z] = P(t, side * (H + 1.0));
         if (!okSide(x, z) || W.rowHit(x, z, -1.5) && Math.abs(kind ? z - j * CHUNK : x - i * CHUNK) > H + 3) continue;
         const y = hAt(x, z), k2 = ((t / 16) | 0) + (side > 0 ? 1 : 0) + lineK;
         if (k2 % 2 === 0 && dist !== 'industrial') { if (budget.trees-- > 0) tpl(G, 'props', STREET_TREE, x, y - 0.1, z, rr() * 6, 0.85 + rr() * 0.2, 0.75 + rr() * 0.25, treeCols(rr()), rr()); }
@@ -1255,10 +1261,10 @@ export function createGen(THREE, seed, region) {
       // parked cars in the parking lane
       if (!info.parking || eOn !== 1) continue;
       const fill = info.art ? 0.5 : dist === 'core' ? 0.4 : dist === 'mid' ? 0.7 : dist === 'industrial' ? 0.35 : 0.55;
-      for (let t = n0 + 12; t + 3.1 < CHUNK - n1 - 12; t += 6.2) {
+      for (let t = n0 + 12.4; t + 3.5 < CHUNK - n1 - 12; t += 7.0) { // 7.0 m stalls for the 1.15x parked fleet
         if (budget.pcars <= 0) return;
         if (rr() > fill) continue;
-        const tc = t + 3.1, [x, z] = P(tc, side * (info.parking + (info.art ? 0 : 0.2)));
+        const tc = t + 3.5, [x, z] = P(tc, side * info.parking);
         if (!okSide(x, z)) continue;
         // drive on the right: on an x-line +x side faces +z; on a z-line -z side faces +x
         const rot = kind === 0 ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side < 0 ? 0 : Math.PI);
@@ -1272,7 +1278,7 @@ export function createGen(THREE, seed, region) {
   const RECIPE = {
     core: { kinds: TEMP ? [['tower', 0.55], ['classic', 0.3], ['shop', 0.15]] : [['tower', 0.55], ['condo', 0.3], ['shop', 0.15]], w: [16, 34], d: [13, 34], gap: 0.2 },
     mid: { kinds: [['shop', 0.35], ['condo', 0.3], [TEMP ? 'classic' : 'deco', 0.2], ['brown', 0.15]], w: [10, 24], d: [14, 22], gap: 0.3 },
-    resid: { kinds: CA || MIA ? [['house', 0.8], ['condo', 0.2]] : NY ? [['brown', 0.85], ['classic', 0.15]] : [['house', 0.8], ['brown', 0.2]], w: [8.3, 14], d: [11, 16], gap: 4 },
+    resid: { kinds: CA || MIA ? [['house', 0.8], ['condo', 0.2]] : NY ? [['brown', 0.85], ['classic', 0.15]] : [['house', 0.8], ['brown', 0.2]], w: [10.5, 16], d: [12, 18], gap: 5 },
     industrial: { kinds: [['warehouse', 0.6], ['shop', 0.2], ['yard', 0.2]], w: [30, 52], d: [25, 40], gap: 4 },
     beach: { kinds: MIA ? [['deco', 0.6], ['condo', 0.4]] : [['shop', 0.4], ['house', 0.4], ['deco', 0.2]], w: [14, 22], d: [14, 20], gap: 0.3 },
   };
@@ -1300,7 +1306,7 @@ export function createGen(THREE, seed, region) {
     const nI = SXc / CHUNK, iW = x0 / CHUNK, iE = x1 / CHUNK;
     const anyZ = (j) => { for (let k = 0; k < nI; k++) if (W.edgeOn(1, iW + k, j)) return true; return false; };
     const on = { W: W.edgeOn(0, iW, bj) > 0, E: W.edgeOn(0, iE, bj) > 0, S: anyZ(bj), N: anyZ(bj + 1) };
-    const rowX = (i) => infoOf(0, i, i * CHUNK, zc).half + 2.6, rowZ = (j) => infoOf(1, j, xc, j * CHUNK).half + 2.6;
+    const rowX = (i) => infoOf(0, i, i * CHUNK, zc).half + K.WALK, rowZ = (j) => infoOf(1, j, xc, j * CHUNK).half + K.WALK;
     const ax0 = x0 + (on.W ? rowX(iW) + 0.8 : 1.5), ax1 = x1 - (on.E ? rowX(iE) + 0.8 : 1.5), az0 = z0 + (on.S ? rowZ(bj) + 0.8 : 1.5), az1 = z1 - (on.N ? rowZ(bj + 1) + 0.8 : 1.5);
     if (ax1 - ax0 < 16 || az1 - az0 < 16) return out;
     const sk = W.skyline(xc, zc);
@@ -1311,10 +1317,16 @@ export function createGen(THREE, seed, region) {
     if (SXc === CHUNK) { // special uses take the whole cell: a plaza, a parking lot, a gas station
       const roll = r(), art = (on.W && infoOf(0, iW, x0, zc).art) || (on.E && infoOf(0, iE, x1, zc).art) || (on.S && infoOf(1, bj, xc, z0).art) || (on.N && infoOf(1, bj + 1, xc, z1).art);
       const sp = dist === 'core' && roll < 0.08 ? 'plaza' : (dist === 'mid' || dist === 'industrial') && roll < 0.1 ? 'parking' : dist === 'mid' && art && roll < 0.15 ? 'gas' : null;
-      if (sp) { push((ax0 + ax1) / 2, (az0 + az1) / 2, 0, az1 - az0, ax1 - ax0, sp, on.W ? -1 : 1, 1); return out; }
+      if (sp) {
+        // a wide (128 m+) cell keeps its special lot to one 64 m slice, so it stays a lot and not a field
+        let sx0 = ax0, sx1 = ax1;
+        if (ax1 - ax0 > 70) { if (on.W || !on.E) sx1 = Math.min(ax1, x0 + 64 - 0.75); else sx0 = Math.max(ax0, x1 - 64 + 0.75); }
+        push((sx0 + sx1) / 2, (az0 + az1) / 2, 0, az1 - az0, sx1 - sx0, sp, on.W ? -1 : 1, 1); return out;
+      }
     }
     if (dist === 'core') { // towers: whole cell, split in two, or four corner buildings (NY: per 64 m slice)
-      const slices = NY ? [0, 1, 2, 3].map((k) => [Math.max(ax0, x0 + 64 * k + (k ? 0.75 : 0)), Math.min(ax1, x0 + 64 * (k + 1) - (k < 3 ? 0.75 : 0))]) : [[ax0, ax1]];
+      const nS = Math.max(1, Math.round((x1 - x0) / 64)); // per 64 m slice in a wide cell (NY 256 m, the 128 m lattice)
+      const slices = nS > 1 ? Array.from({ length: nS }, (_, k) => [Math.max(ax0, x0 + 64 * k + (k ? 0.75 : 0)), Math.min(ax1, x0 + 64 * (k + 1) - (k < nS - 1 ? 0.75 : 0))]) : [[ax0, ax1]];
       for (const [sx0, sx1] of slices) {
         if (sx1 - sx0 < 15) continue;
         const W2 = sx1 - sx0, D2 = az1 - az0, cxm = (sx0 + sx1) / 2, czm = (az0 + az1) / 2, q = r();
@@ -1399,10 +1411,10 @@ export function createGen(THREE, seed, region) {
       const rows = Math.max(1, Math.floor((d - 8) / 13));
       for (let k = 0; k < rows; k++) {
         const rx = -d / 2 + 6.5 + k * 13 + 3;
-        for (let t = -w / 2 + 2.5; t < w / 2 - 2.5; t += 2.7) {
-          B('paint', rx, 0.07, t, 5.4, 0.01, 0.1, WHITE);
-          if (r() < 0.6 && t + 2.7 < w / 2 - 2.5) {
-            const cz = z + t + 1.35, cx2 = x + rx;
+        for (let t = -w / 2 + 2.5; t < w / 2 - 2.5; t += 3.0) { // 3.0 x 6.0 m bays for the 1.15x parked fleet
+          B('paint', rx, 0.07, t, 6.0, 0.01, 0.1, WHITE);
+          if (r() < 0.6 && t + 3.0 < w / 2 - 2.5) {
+            const cz = z + t + 1.5, cx2 = x + rx;
             parkedCar(G, cx2, y + 0.06, cz, Math.PI / 2 * (k & 1 ? 1 : -1) + Math.PI / 2, r, 'lot');
           }
         }
@@ -1458,7 +1470,8 @@ export function createGen(THREE, seed, region) {
         const la = ax ? [pathX(s), s] : [s, pathZ(s)], lb = ax ? [pathX(s + 4), s + 4] : [s + 4, pathZ(s + 4)];
         if (!ok(la[0], la[1]) || !ok(lb[0], lb[1])) continue;
         const dx = lb[0] - la[0], dz = lb[1] - la[1], l = Math.hypot(dx, dz), nx = -dz / l * 1.3, nz = dx / l * 1.3;
-        const ya = hBuf[sample(la[0], la[1])] + 0.04, yb = hBuf[sample(lb[0], lb[1])] + 0.04;
+        const lift = 0.04 + ax * 0.07 + ((s >> 2) & 1) * 0.035; // the cross path and every other piece a step up: no z-fighting where pieces overlap
+        const ya = hBuf[sample(la[0], la[1])] + lift, yb = hBuf[sample(lb[0], lb[1])] + lift;
         quad(G, 'sidewalk', [ox + la[0] - nx, ya, oz + la[1] - nz], [ox + lb[0] - nx, yb, oz + lb[1] - nz], [ox + lb[0] + nx, yb, oz + lb[1] + nz], [ox + la[0] + nx, ya, oz + la[1] + nz], [0, 1, 0], [[0, s / 2], [0, s / 2 + 2], [1.7, s / 2 + 2], [1.7, s / 2]], WHITE);
       }
     }
@@ -1506,7 +1519,7 @@ export function createGen(THREE, seed, region) {
       }
     } else if (rr() < 0.6 && roadD(ox + 32, oz + 32) > 40 && roadD(ox + 22, oz + 22) > ROAD_EDGE + K.SIDEWALK + 4) { // pocket park: cross paths and a playground (not where the boulevard cuts through)
       for (const ax of [0, 1]) {
-        const y = hBuf[sample(32, 32)] + 0.03;
+        const y = hBuf[sample(32, 32)] + 0.03 + ax * 0.035; // the second path a step up where they cross
         box(G, 'sidewalk', ox + 32, y, oz + 32, ax ? Math.PI / 2 : 0, 0, 0, 0, 2.4, 0.04, 40, WHITE, null, { ao: false });
       }
       const y = hBuf[sample(22, 22)];
@@ -1535,8 +1548,11 @@ export function createGen(THREE, seed, region) {
         if (dd - e.half < best - bh) { best = dd; bh = e.half; }
       }
       if (best < bh + 0.4) return [ASPHALT, S.NONE];
-      if (best < bh + 2.6) return [mix3(WALK, PLAZA, v * 0.3), S.NONE];
       const dist = D[clamp(Math.floor((z - oz) / 16), 0, 4) * 5 + clamp(Math.floor((x - ox) / 16), 0, 4)];
+      if (best < bh + K.WALK) { // the sidewalk; residential streets get a 1.2 m lawn verge at the kerb
+        if (best < bh + 1.6 && (dist === 'resid' || dist === 'beach' && !sandAt(x, z))) return [mix3(LAWN, LAWN2, v), S.GROUND];
+        return [mix3(WALK, PLAZA, v * 0.3), S.NONE];
+      }
       if (d < FLAT + 3) return [mix3(LAWN, PLAZA, sstep(FLAT + 3, FLAT + 1.5, d)), S.GROUND];
       if (dist === 'beach' && sandAt(x, z)) return NY ? [mix3(WALK, PLAZA, v), S.NONE] : [mix3(SAND, WETSAND, sstep(1.2, 0.8, h) * 0.6), S.NONE];
       if (park === 2 || dist === 'park' || park === 1) return [mix3(LAWN, LAWN2, v), S.GROUND];
@@ -1774,8 +1790,8 @@ export function createGen(THREE, seed, region) {
         const nameIdx = legacy ? -1 : W.signCell(1, xj, sg.x, sg.z); // a legacy crossing is a short stub, not a named street on the map
         box(G, 'trim', sg.x, sg.y + 0.17, sg.z, sg.h, side * 0.0, 3.2, 0, 0.06, 0.04, 0.04, DARK, null, { ao: false });
         if (nameIdx >= 0) {
-          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, 0, 3.0, 0, 1.6, 0.34, 1, nameIdx, 16);
-          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, -0.01, 3.0, 0, 1.6, 0.34, -1, nameIdx, 16);
+          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, 0, 3.0, 0, 1.6, 0.34, 1, nameIdx, 16, SROWS);
+          atlasQuad(G, 'streetsign', sg.x, sg.y + 0.17, sg.z, sg.h + Math.PI / 2, -0.01, 3.0, 0, 1.6, 0.34, -1, nameIdx, 16, SROWS);
         }
       }
     }

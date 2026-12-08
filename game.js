@@ -449,12 +449,14 @@ const signTex = canvasTex(1024, 1024, (g, W) => {
 }, true, false);
 
 // Street-name plates: an atlas of every street name in the city (world.signNames(), slot = world.signCell()).
-// 16×16 cells of 256×64 when there are more than 16 names; the legacy 4×4 layout otherwise.
+// 16 columns × SIGN_ROWS (≥ 16, up to 24 for 384 names) of 256×64 cells when there are more than 16 names;
+// the legacy 4×4 layout otherwise. gen.js maps cells with the same row count.
 const SIGN_NAMES = world.signNames(), SIGN_N = SIGN_NAMES.length > 16 ? 16 : 4;
-const streetSignTex = canvasTex(SIGN_N === 16 ? (MOBILE ? 2048 : 4096) : 1024, SIGN_N === 16 ? (MOBILE ? 512 : 1024) : 512, (g, W, H) => {
-  const cw = W / SIGN_N, ch = H / SIGN_N, pad = Math.max(2, ch * 0.05);
+const SIGN_ROWS = SIGN_N === 16 ? Math.max(16, Math.ceil(SIGN_NAMES.length / 16)) : 4;
+const streetSignTex = canvasTex(SIGN_N === 16 ? (MOBILE ? 2048 : 4096) : 1024, SIGN_N === 16 ? (MOBILE ? 32 : 64) * SIGN_ROWS : 512, (g, W, H) => {
+  const cw = W / SIGN_N, ch = H / SIGN_ROWS, pad = Math.max(2, ch * 0.05);
   SIGN_NAMES.forEach((name, i) => {
-    if (i >= SIGN_N * SIGN_N) return;
+    if (i >= SIGN_N * SIGN_ROWS) return;
     const x = (i % SIGN_N) * cw, y = ((i / SIGN_N) | 0) * ch;
     g.fillStyle = '#1f6a44'; g.fillRect(x, y, cw, ch);
     g.strokeStyle = '#f4f1ec'; g.lineWidth = Math.max(2, ch * 0.03); g.strokeRect(x + pad, y + pad, cw - pad * 2, ch - pad * 2);
@@ -816,6 +818,7 @@ const makeTrafficCar = (i, pool) => {
   }
   if (rig.beam && rig.beam.parent) rig.car.remove(rig.beam, rig.beam.target);
   rig.car.userData.rig = rig;
+  rig.car.scale.setScalar(K.NPC_SCALE || 1); rig.car.userData.baseScale = K.NPC_SCALE || 1; // NPC traffic a little larger than life (docs/CITY_PLAN.md §1.3); the bbox halves follow
   rig.car.userData.half = carHalf(rig);
   rig.car.rotation.order = 'YXZ';
   rig.car.visible = false; scene.add(rig.car);
@@ -1615,6 +1618,7 @@ const copPool = Array.from({ length: 4 }, () => {
     try {
       const rig = TC.buildPolice(carsLib, THREE);
       if (rig.beam && rig.beam.parent) rig.car.remove(rig.beam, rig.beam.target);
+      rig.car.scale.setScalar(K.NPC_SCALE || 1); rig.car.userData.baseScale = K.NPC_SCALE || 1;
       rig.car.userData.half = carHalf(rig); rig.car.rotation.order = 'YXZ'; rig.car.userData.rig = rig;
       rig.car.visible = false; scene.add(rig.car);
       if (rig.red && rig.blue) return { mesh: rig.car, red: rig.red, blue: rig.blue };

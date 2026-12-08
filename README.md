@@ -24,7 +24,7 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 
 ## Open world
 
-- **A real city in every region:** about 31–36 km² of drivable land (12–14 square miles) around the start, laid out in two dimensions: downtown cores, midtown, neighbourhoods, industrial districts, beaches, hills and parks. Each city has its own layout: the LA River channel and a reservoir in Los Angeles; Biscayne Bay and the Miami River; the Chicago River and its branches; Manhattan's long blocks with the Hudson and the East River in New York.
+- **A real city in every region:** about 62–70 km² of drivable land (24–27 square miles) in a 10.2 km × 6.7 km box around the start, laid out in two dimensions: downtown cores, midtown, neighbourhoods, industrial districts, beaches, hills and parks. Each city has its own layout (see [docs/CITY_PLAN.md](docs/CITY_PLAN.md)): the LA River channel, Hollywood, Griffith Park and Santa Monica in Los Angeles; Biscayne Bay, the Miami and Little rivers, Wynwood and Aventura in Miami; the Chicago River and its branches, Lakeview and Wrigley Field in Chicago; Manhattan's long blocks up to Harlem, the Harlem River and Brooklyn to Queens in New York. City blocks are about 128 m × 64 m (Manhattan 256 m × 64 m), with 3.6 m sidewalks, 2.6 m parking lanes and parked cars at 1.15× scale.
 - **Streets:** arterial avenues with planted medians, four-lane and two-lane local streets with parking, and bridges over all the water. Every street has a name, and the signs at each corner match the map. Junctions get zebras, stop lines and either signals or stop signs.
 - **Lots:** buildings with a skyline that rises toward each core, plazas with fountains, striped parking lots, gas stations, warehouses and parks. Parked cars, pumps, bridge rails and piers are solid.
 - **City map (B):** a full-screen map that zooms from single buildings out to the whole region, about 21 km across: districts by colour and name, street names, parks, water, bridges, every landmark, traffic and police. It's drawn from cached tiles at eight zoom levels, so it stays fast. Drag or use the arrow keys to pan, scroll or pinch to zoom toward the cursor, 0 fits the whole city, L shows the legend; a compass and a metric/imperial scale bar sit in the corners. Click anywhere to set a destination, or click a landmark to drive to it; **Next landmark** picks the next one up the road.
@@ -160,7 +160,7 @@ Links can also use `#sf` or `#sf-1234`.
 
 ## Tests
 
-`tests/opentest.mjs [regions…]` (all four by default) checks the open-world city in Node in under a minute: land area over 26 km², streets and buildings in nearly every chunk, every street reachable from the start, bridges over every water feature, per-chunk time and triangle budgets, determinism, and that the road outside the city is unchanged.
+`tests/opentest.mjs [regions…]` (all four by default) checks the open-world city in Node in under a minute: land area over 58 km² (the 2× box), streets and buildings in nearly every chunk, every street reachable from the start, bridges over every water feature, per-chunk time and triangle budgets, determinism, and that the road outside the city is unchanged.
 
 `tests/smoke.cjs [region]` runs all four cities (or one) on a desktop viewport, and LA and Miami also on a mobile (touch) viewport, in headless Chromium. It checks:
 

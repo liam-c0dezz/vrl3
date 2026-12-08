@@ -104,7 +104,7 @@ async function physicsChecks(page, tag) {
     const g = window.__game, THREEv = new (g.player().car.position.constructor)();
     let bad = 0, scale = 0;
     const roots = [g.player().car, ...g.npcMeshes()];
-    for (const r of roots) { r.updateMatrixWorld(true); r.getWorldScale(THREEv); scale = Math.max(scale, Math.abs(THREEv.x - 1), Math.abs(THREEv.y - 1), Math.abs(THREEv.z - 1)); r.traverse((o) => { if (o.isSkinnedMesh || (o.morphTargetInfluences && o.morphTargetInfluences.length)) bad++; }); }
+    for (const r of roots) { r.updateMatrixWorld(true); r.getWorldScale(THREEv); const s0 = r.userData.baseScale || 1; scale = Math.max(scale, Math.abs(THREEv.x - s0), Math.abs(THREEv.y - s0), Math.abs(THREEv.z - s0)); /* NPCs keep a constant K.NPC_SCALE */ r.traverse((o) => { if (o.isSkinnedMesh || (o.morphTargetInfluences && o.morphTargetInfluences.length)) bad++; }); }
     return { bad, scale, n: roots.length };
   });
 
@@ -168,7 +168,7 @@ async function physicsChecks(page, tag) {
   await page.evaluate(() => window.__game.setChase(false));
   check(`${tag}: cops reach the player and stay solid`, copD < 7 && copPen <= 0.05, `closest ${copD.toFixed(1)} m, overlap ${copPen.toFixed(3)} m`);
   const v1 = await sum();
-  check(`${tag}: cars are rigid (no morphs, unit scale, same vertices, stiff body)`, rig.bad === 0 && rig.scale < 1e-6 && v0 === v1 && pitchMax <= 0.05 + 1e-9 && rollMax <= 0.06 + 1e-9, `${rig.n} cars, scale err ${rig.scale.toExponential(1)}, verts ${v0 === v1 ? 'same' : v0 + ' → ' + v1}, pitch ${pitchMax.toFixed(3)} roll ${rollMax.toFixed(3)}`);
+  check(`${tag}: cars are rigid (no morphs, constant scale, same vertices, stiff body)`, rig.bad === 0 && rig.scale < 1e-6 && v0 === v1 && pitchMax <= 0.05 + 1e-9 && rollMax <= 0.06 + 1e-9, `${rig.n} cars, scale err ${rig.scale.toExponential(1)}, verts ${v0 === v1 ? 'same' : v0 + ' → ' + v1}, pitch ${pitchMax.toFixed(3)} roll ${rollMax.toFixed(3)}`);
 
 }
 async function newChecks(page, tag, mobile) {

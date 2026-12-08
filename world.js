@@ -49,6 +49,8 @@ export const K = {
 // the main road is a four-lane boulevard: inner lanes at ±LANE, outer lanes at ±LANE2
 K.SETBACK = K.ROAD_EDGE + K.SIDEWALK + 0.6; // where corridor buildings start
 K.WALL = K.ROAD_EDGE + K.SIDEWALK - 1.0;    // how far the car may drift onto the sidewalk
+// city-grid scale (docs/CITY_PLAN.md §1.3): grid sidewalks, parked-car and NPC-traffic scale
+K.WALK = 3.6; K.PARK_SCALE = 1.15; K.NPC_SCALE = 1.08;
 
 export const STREET_NAMES_BY_REGION = {
   ca: ['Sunset Blvd', 'Wilshire Blvd', 'Vine St', 'Hollywood Blvd', 'Figueroa St', 'Melrose Ave', 'Ocean Ave', 'Pico Blvd', 'La Brea Ave', 'Santa Monica Blvd', 'Grand Ave', 'Fairfax Ave', 'Olympic Blvd', 'Main St', 'Venice Blvd', 'Highland Ave'],
@@ -56,8 +58,8 @@ export const STREET_NAMES_BY_REGION = {
   chi: ['Michigan Ave', 'State St', 'Wacker Dr', 'LaSalle St', 'Lake Shore Dr', 'Randolph St', 'Madison St', 'Clark St', 'Dearborn St', 'Monroe St', 'Wabash Ave', 'Adams St', 'Halsted St', 'Rush St', 'Oak St', 'Division St'],
   ny: ['5th Ave', 'Broadway', 'Park Ave', 'Madison Ave', 'Lexington Ave', '7th Ave', 'W 42nd St', 'W 34th St', 'Canal St', 'Houston St', 'Bleecker St', 'W 57th St', '6th Ave', 'Wall St', 'Bowery', 'E 14th St'],
 };
-export const CITY = { Z0: -640, Z1: 5760, LAND: 5440, FADE: 600 };
-export const GRIDS = { ca: { SX: 64, SZ: 64, AX: 6, AZ: 6 }, sf: { SX: 64, SZ: 64, AX: 5, AZ: 8 }, chi: { SX: 64, SZ: 64, AX: 8, AZ: 8 }, ny: { SX: 256, SZ: 64, AX: 1, AZ: 7 } };
+export const CITY = { Z0: -640, Z1: 9600, LAND: 6720, FADE: 600 }; // 10.24 km x 6.72 km (docs/CITY_PLAN.md)
+export const GRIDS = { ca: { SX: 128, SZ: 64, AX: 3, AZ: 6 }, sf: { SX: 128, SZ: 64, AX: 3, AZ: 8 }, chi: { SX: 128, SZ: 64, AX: 4, AZ: 8 }, ny: { SX: 256, SZ: 64, AX: 1, AZ: 7 } };
 
 export function createWorld(seed, region) {
   const CA = region === 'ca', SF = !CA, MIA = region === 'sf', CHI = region === 'chi', NY = region === 'ny';
@@ -426,23 +428,32 @@ export function createWorld(seed, region) {
       ['chrysler', 1550, 'land', 46, 36], ['wtc', 1950, 'sea', 60, 46], ['liberty', 2300, 'sea', 'shore', 0]],
   }[region] || [];
   const LM_PERIOD = 9000, LM_CYCLES = 3;
+  // cycle 0 overrides for the 2x box (docs/CITY_PLAN.md §3): [s0, side, lat, r]; later cycles keep the table above
+  const LM_C0 = { ca: { griffith: [7000, 'land', 1600, 70], hollywood: [7600, 'land', 2100, 140] }, chi: { wrigley: [7250, 'land', 900, 28] } }[region] || {};
   let lmList = null;
   function landmarks() {
     if (lmList) return lmList;
     lmList = [];
     const okDist = (d) => d !== 'causeway' && d !== 'coast';
+    let sExit = 0; // where the boulevard leaves the city box (+ its fade)
+    while (roadPoint(sExit).z < CITY.Z1 + CITY.FADE) { sExit += 100; ensureRoadIndex(Math.ceil((sExit + 400) / STEP)); }
     for (let c = 0; c < LM_CYCLES; c++) {
-      let shift = 0;
-      for (const [id, s0, sideK, latK, r] of LANDMARKS) {
-        let s = s0 + c * LM_PERIOD + shift, tries = 0;
+      let shift = 0, prevS = -1e9, moved = false;
+      for (const row of LANDMARKS) {
+        const [id, s0, sideK, latK, r] = c === 0 && LM_C0[row[0]] ? [row[0], ...LM_C0[row[0]]] : row;
+        let s = (c === 0 && LM_C0[id] ? s0 : s0 + c * LM_PERIOD + shift), tries = 0;
         ensureRoadIndex(Math.ceil((s + 400) / STEP));
-        while (!okDist(districtAt(roadPoint(s).z)) && tries++ < 60) { s += 150; shift += 150; ensureRoadIndex(Math.ceil((s + 400) / STEP)); }
-        if (tries > 60) continue;
+        // later cycles never stand inside the city box (its own cycle-0 landmarks are there): they queue up just past
+        // it, 350 m apart, without shifting the rest of the cycle (cycle 2 and the legacy road stay where they were)
+        if (c > 0 && (s < sExit || moved)) { s = Math.max(s, sExit, prevS + 350); moved = true; ensureRoadIndex(Math.ceil((s + 400) / STEP)); }
+        while (!okDist(districtAt(roadPoint(s).z)) && tries++ < 60) { s += 150; if (!(c === 0 && LM_C0[id])) shift += 150; ensureRoadIndex(Math.ceil((s + 400) / STEP)); }
+        if (tries > 60 || moved && s > (c + 1) * LM_PERIOD) continue; // a queued landmark never runs into the next cycle
         const side = sideK === 'sea' ? OCEAN_LAT : -OCEAN_LAT;
         const p0 = roadPoint(s);
         const lat = latK === 'shore' ? coastDist(p0.z) + (id === 'liberty' ? 420 : id === 'lifeguard' ? -28 : 25) : latK;
         const p = roadPoint(s, side * lat);
-        lmList.push({ id, s, side, lat, r, x: p.x, z: p.z, h: p.h, y: p0.y });
+        lmList.push({ id, s, side, lat, r, x: p.x, z: p.z, h: p.h, y: p0.y, c });
+        prevS = s;
       }
     }
     return lmList;
@@ -488,62 +499,106 @@ export function createWorld(seed, region) {
   {
     const jz = () => (crng() - 0.5) * 300, jl = () => (crng() - 0.5) * 200;
     const Z0 = CITY.Z0, Z1 = CITY.Z1, BIG = 1e6;
+    // jitter for the districts added with the 2x box (docs/CITY_PLAN.md §3): hashed, never crng(), so the
+    // original districts and phaseX keep their random draws
+    const hz = (k) => (hash2(k, 11, 0xC17) - 0.5) * 300, hl = (k) => (hash2(k, 13, 0xC17) - 0.5) * 200;
     // core: [name, L, z, r, peak, zmax]; zone: {name, kind, flav, rect:[L0,L1,z0,z1] | disc:[L,z,r]}
     // water: {name, type:'l'|'z'|'d', ...geometry, bed, rule:'x'|'z'|'z2'|'mod'|'artx'|'artz'|'none', label}
     if (CA) {
       seaName = 'Pacific Ocean';
       const a = jz(), b = jl();
-      cores = [['Downtown LA', 3000 + b, 1700 + a, 700, 1.0], ['Century City', 900 + jl(), 600 + jz(), 320, 0.65], ['Ocean Front', 150, 420 + jz() / 3, 260, 0.75]];
+      cores = [['Downtown LA', 3000 + b, 1700 + a, 700, 1.0], ['Century City', 900 + jl(), 600 + jz(), 320, 0.65], ['Ocean Front', 150, 420 + jz() / 3, 260, 0.75],
+        ['Wilshire Center', 2200 + hl(1), 3400 + hz(1) / 2, 380, 0.6], ['Santa Monica', 220, 7400 + hz(2) / 2, 360, 0.7], ['Burbank', 4900 + hl(3), 7800 + hz(3) / 2, 420, 0.55]];
       const ch = 3700 + jl() * 0.5;
       zones = [
         { name: 'Port of LA', kind: 'industrial', rect: [-BIG, 1200, -BIG, -80] },
         { name: 'MacArthur Park', kind: 'park', disc: [2400 + b, 1300 + a, 110] },
         { name: 'Exposition Park', kind: 'park', rect: [2700 + b, 3000 + b, 900 + a, 1100 + a] },
-        { name: 'Hollywood', kind: 'mid', rect: [1500, 2600, 2300 + jz() / 2, 3100] },
-        { name: 'Arts District', kind: 'industrial', flav: 'loft', rect: [ch - 200, ch + 600, 2500 + jz(), BIG] },
-        { name: 'Venice', kind: 'beach', rect: [-BIG, 350, -BIG, BIG] },
+        { name: 'Koreatown', kind: 'mid', rect: [1500, 2600, 2300 + jz() / 2, 3100] },
+        { name: 'Arts District', kind: 'industrial', flav: 'loft', rect: [ch - 200, ch + 600, 2500 + jz(), 5200] },
+        { name: 'Hollywood', kind: 'mid', rect: [1200, 2600, 5000, 6000] },
+        { name: 'Griffith Park', kind: 'park', rect: [1300, 2700, 6300, 7600] },
+        { name: 'Silver Lake', kind: 'mid', rect: [2700, ch - 60, 4600, 5800] },
+        { name: 'Burbank Studios', kind: 'industrial', flav: 'loft', rect: [4300, 5600, 8200, 9500] },
+        { name: 'Sun Valley Yards', kind: 'industrial', rect: [5600, BIG, 6800, BIG] },
+        { name: 'Venice', kind: 'beach', rect: [-BIG, 350, -BIG, 5600] },
+        { name: 'Santa Monica Beach', kind: 'beach', rect: [-BIG, 350, 5600, BIG] },
+        { name: 'Brentwood', kind: 'resid', rect: [350, 1200, 6000, BIG] },
+        { name: 'East LA', kind: 'resid', rect: [ch + 600, BIG, -BIG, 2600] },
+        { name: 'Glendale', kind: 'resid', rect: [ch + 600, BIG, 2600, BIG] },
       ];
-      waters = [{ name: 'LA River', type: 'l', Lc: ch, half: 18, z0: Z0 + 60, z1: Z1 - 60, bed: 5, rule: 'artz', channel: true }];
+      waters = [{ name: 'LA River', type: 'l', Lc: ch, half: 18, z0: Z0 + 60, z1: Z1 - 60, bed: 5, rule: 'artz', channel: true },
+        { name: 'Echo Park Lake', type: 'd', L: 2500, z: 2350, r: 70, bed: -2.5, rule: 'none' },
+        { name: 'Silver Lake Reservoir', type: 'd', L: 3100, z: 5200, r: 130, bed: -2.5, rule: 'none' }];
     } else if (MIA) {
       seaName = 'Atlantic Ocean';
       const bay = 1350 + jl() * 0.5, bh = 380, rz = 1400 + jz() / 2;
-      cores = [['Brickell', 2100 + jl() / 2, 1050 + jz() / 2, 400, 0.85], ['Downtown Miami', 2200 + jl() / 2, 1800 + jz() / 2, 650, 1.0], ['Collins Condos', 150, 1000 + jz(), 450, 0.7]];
+      cores = [['Brickell', 2100 + jl() / 2, 1050 + jz() / 2, 400, 0.85], ['Downtown Miami', 2200 + jl() / 2, 1800 + jz() / 2, 650, 1.0], ['Collins Condos', 150, 1000 + jz(), 450, 0.7],
+        ['Edgewater', bay + bh + 320, 3200 + hz(1) / 2, 320, 0.7], ['Mid-Beach', 150, 4600 + hz(2) / 2, 420, 0.65], ['Sunny Isles', 150, 8300 + hz(3) / 2, 420, 0.85], ['Aventura', bay + bh + 370, 8000 + hz(4) / 2, 380, 0.75]];
       zones = [
         { name: 'Bayfront Park', kind: 'park', rect: [bay + bh + 10, bay + bh + 110, 1500 + jz() / 3, 2100] },
         { name: 'Little Havana', kind: 'mid', flav: 'havana', rect: [2700, 3700, 600 + jz() / 3, rz - 40] },
         { name: 'Wynwood', kind: 'industrial', flav: 'loft', rect: [2300, 3000, 2700 + jz() / 2, 3600] },
-        { name: 'South Beach', kind: 'beach', flav: 'deco', rect: [-BIG, 450, -BIG, BIG] },
+        { name: 'Design District', kind: 'mid', rect: [2300, 3200, 3800, 4700] },
+        { name: 'Morningside Park', kind: 'park', rect: [bay + bh + 10, bay + bh + 220, 5800, 6300] },
+        { name: 'Little Haiti', kind: 'mid', flav: 'havana', rect: [3000, 3900, 4800, 5900] },
+        { name: 'Oleta River Park', kind: 'park', rect: [bay + bh + 10, bay + bh + 560, 8900, 9500] },
+        { name: 'Haulover Park', kind: 'park', rect: [60, 400, 7000, 7600] },
+        { name: 'Doral', kind: 'industrial', rect: [5400, BIG, -BIG, 4200] },
+        { name: 'South Beach', kind: 'beach', flav: 'deco', rect: [-BIG, 450, -BIG, 4000] },
+        { name: 'North Beach', kind: 'beach', flav: 'deco', rect: [-BIG, 450, 4000, BIG] },
         { name: 'Miami Beach', kind: 'resid', rect: [450, bay, -BIG, BIG] },
         { name: 'Coral Gables', kind: 'resid', rect: [3700, BIG, -BIG, BIG] },
       ];
       waters = [
         { name: 'Biscayne Bay', type: 'l', Lc: bay, half: bh, z0: Z0 + 200, z1: Z1 - 200, bed: -3.5, rule: 'mod' },
-        { name: 'Miami River', type: 'z', zc: rz, half: 22, L0: bay + bh - 20, L1: 4200, bed: -3.5, rule: 'artx' },
+        { name: 'Miami River', type: 'z', zc: rz, half: 22, L0: bay + bh - 20, L1: 5000, bed: -3.5, rule: 'artx' },
+        { name: 'Little River', type: 'z', zc: 5300, half: 14, L0: bay + bh - 20, L1: 3900, bed: -3.5, rule: 'artx' },
       ];
       for (let j = Math.ceil((Z0 + 300) / 64); j * 64 < Z1 - 300; j++) if (pmod(j, 12) === 4) islands.push([bay, j * 64, 110]);
     } else if (CHI) {
       seaName = 'Lake Michigan';
       const rz = 1960 + jz() / 3, br = 1500 + jl() / 2;
-      cores = [['The Loop', 800, 1250 + jz() / 3, 600, 1.0, rz], ['Streeterville', 300, 2300 + jz() / 3, 350, 0.8]];
+      cores = [['The Loop', 800, 1250 + jz() / 3, 600, 1.0, rz], ['Streeterville', 300, 2300 + jz() / 3, 350, 0.8],
+        ['South Loop', 500, -100 + hz(1) / 3, 330, 0.6], ['Uptown', 280, 8300 + hz(2) / 2, 320, 0.55]];
       zones = [
         { name: 'Grant Park', kind: 'park', rect: [12, 300, 500, rz - 30] },
-        { name: 'Lincoln Park', kind: 'park', rect: [12, 400, 3700 + jz() / 2, 5600] },
+        { name: 'Lincoln Park', kind: 'park', rect: [12, 400, 3700 + jz() / 2, 6300] },
+        { name: 'Montrose Harbor', kind: 'park', rect: [12, 380, 7500, 8000] },
         { name: 'River North', kind: 'mid', rect: [300, br - 20, rz + 30, 2900] },
         { name: 'West Loop', kind: 'mid', flav: 'loft', rect: [br + 30, 2400, 700, 2400] },
+        { name: 'Goose Island', kind: 'industrial', rect: [br + 30, br + 300, 2600, 3400] },
+        { name: 'Pilsen', kind: 'mid', flav: 'loft', rect: [br + 30, 2400, -BIG, 700] },
+        { name: 'Lakeview', kind: 'mid', rect: [400, br - 50, 6300, 7500] },
+        { name: 'Logan Square', kind: 'resid', flav: 'bungalow', rect: [br + 30, 2400, 4200, 6300] },
+        { name: 'Humboldt Park', kind: 'park', rect: [3300, 3900, 3000, 3700] },
+        { name: 'Andersonville', kind: 'resid', flav: 'bungalow', rect: [400, 2400, 8600, BIG] },
         { name: 'Bungalow Belt', kind: 'resid', flav: 'bungalow', rect: [2400, BIG, -BIG, BIG] },
       ];
       waters = [
         { name: 'Chicago River', type: 'z', zc: rz, half: 28, L0: 45, L1: br, bed: -3.5, rule: 'x' },
         { name: 'North Branch', type: 'l', Lc: br, half: 25, z0: rz, z1: Z1 - 100, bed: -3.5, rule: 'z2' },
         { name: 'South Branch', type: 'l', Lc: br, half: 25, z0: Z0 + 100, z1: rz, bed: -3.5, rule: 'z2' },
+        { name: 'Humboldt Lagoon', type: 'd', L: 3600, z: 3420, r: 70, bed: -2.5, rule: 'none' },
       ];
     } else if (NY) {
       seaName = 'Hudson River';
       const er = 3150 + jl() * 0.4, cp = jz() / 2;
-      cores = [['Midtown', 1100, 1000 + jz() / 2, 650, 1.0], ['Financial District', 700, 2050 + jz() / 3, 420, 0.95], ['Downtown Brooklyn', 3600 + jl() / 3, 2000 + jz() / 2, 300, 0.6]];
+      cores = [['Midtown', 1100, 1000 + jz() / 2, 650, 1.0], ['Financial District', 700, 2050 + jz() / 3, 420, 0.95], ['Downtown Brooklyn', 3600 + jl() / 3, 2000 + jz() / 2, 300, 0.6],
+        ['Upper East Side', 2000, 4700 + hz(1) / 3, 400, 0.6], ['Harlem 125th', 1200, 6400 + hz(2) / 3, 260, 0.45], ['Long Island City', er + 550, 6000 + hz(3) / 2, 380, 0.75]];
       zones = [
         { name: 'Central Park', kind: 'park', rect: [600, 1500, 2600 + cp, 4200 + cp] },
         { name: "Hell's Kitchen", kind: 'mid', rect: [0, 600, 1300, 2600] },
+        { name: 'Upper West Side', kind: 'mid', flav: 'brown', rect: [0, 600, 4300 + cp, 6000] },
+        { name: 'Fort Tryon Park', kind: 'park', rect: [0, 350, 8600, 9300] },
+        { name: "Randall's Island", kind: 'park', rect: [er - 450, er - 160, 7000, 7700] },
+        { name: 'Harlem', kind: 'resid', flav: 'brown', rect: [0, er - 150, 6000, 8000] },
+        { name: 'Washington Heights', kind: 'resid', flav: 'brown', rect: [0, er - 150, 8000, BIG] },
+        { name: 'Prospect Park', kind: 'park', rect: [er + 1250, er + 2150, 600, 1900] },
+        { name: 'Williamsburg', kind: 'industrial', flav: 'loft', rect: [er + 300, er + 1350, 4400, 5600] },
+        { name: 'Greenpoint', kind: 'resid', flav: 'brown', rect: [er + 300, er + 1850, 6100, 7000] },
+        { name: 'Bushwick', kind: 'industrial', flav: 'loft', rect: [er + 2150, BIG, 3000, 5000] },
+        { name: 'Queens', kind: 'resid', rect: [er, BIG, 7000, BIG] },
         { name: 'Navy Yard', kind: 'industrial', rect: [er + 150, er + 300, -BIG, BIG] },
         { name: 'East Side Docks', kind: 'industrial', rect: [er - 300, er - 150, -BIG, BIG] },
         { name: 'Brooklyn', kind: 'resid', flav: 'brown', rect: [er, BIG, -BIG, BIG] },
@@ -552,6 +607,9 @@ export function createWorld(seed, region) {
       waters = [
         { name: 'East River', type: 'l', Lc: er, half: 150, z0: Z0 + 100, z1: Z1 - 100, bed: -3.5, rule: 'mod' },
         { name: 'The Reservoir', type: 'd', L: 1050, z: 3300 + cp, r: 120, bed: -2.5, rule: 'none' },
+        { name: 'Harlem River', type: 'z', zc: 7800, half: 60, L0: 1600, L1: er, bed: -3.5, rule: 'x' },
+        { name: 'Prospect Park Lake', type: 'd', L: er + 1700, z: 900, r: 110, bed: -2.5, rule: 'none' },
+        { name: 'Newtown Creek', type: 'z', zc: 5650, half: 25, L0: er + 150, L1: er + 1650, bed: -3.5, rule: 'x' },
       ];
     }
   }
@@ -592,7 +650,7 @@ export function createWorld(seed, region) {
   function hillsAt(x, z) {
     if (!CA || !lmReady) return false;
     for (const l of lmList) {
-      if (l.id !== 'hollywood' && l.id !== 'griffith' || l.s > 9000) continue;
+      if (l.id !== 'hollywood' && l.id !== 'griffith' || l.c > 0) continue;
       const R = (l.id === 'hollywood' ? 330 : 230) + 150;
       if (Math.abs(x - l.x) < R && Math.abs(z - l.z) < R && Math.hypot(x - l.x, z - l.z) < R) return true;
     }
@@ -666,9 +724,12 @@ export function createWorld(seed, region) {
 
   // ---- the street lattice (design-2 §2.4) ----
   const phaseX = (crng() * GRID.AX) | 0;
-  const ART = Object.freeze({ street: true, art: true, half: 9.4, lanes: [2.25, 5.55], parking: 8.3, median: 0.6 });
-  const LOC4 = Object.freeze({ street: true, art: false, half: K.GRID_HALF, lanes: [K.LANE, K.LANE2], parking: 0, median: 0 });
-  const LOC2 = Object.freeze({ street: true, art: false, half: K.GRID_HALF, lanes: [K.LANE], parking: 4.0, median: 0 });
+  // in-box profiles (docs/CITY_PLAN.md §1.3): 3.3-3.4 m lanes, 2.6 m parking strips
+  const ART = Object.freeze({ street: true, art: true, half: 10.0, lanes: [2.25, 5.55], parking: 8.7, median: 0.6 });
+  const LOC4 = Object.freeze({ street: true, art: false, half: 6.8, lanes: [1.7, 5.1], parking: 0, median: 0 });
+  const LOC2 = Object.freeze({ street: true, art: false, half: 5.6, lanes: [K.LANE], parking: 4.3, median: 0 });
+  // the legacy back streets outside the box keep their 5.2 m half; lanes now sit inside it
+  const LEG4 = Object.freeze({ street: true, art: false, half: K.GRID_HALF, lanes: [1.3, 3.9], parking: 0, median: 0 });
   const NOLINE = Object.freeze({ street: false, art: false, half: 0, lanes: [], parking: 0, median: 0 });
   const LOC2P = CA ? 0.6 : MIA ? 0.5 : CHI ? 0.55 : 1;
   function lineInfo(axis, idx) {
@@ -679,7 +740,7 @@ export function createWorld(seed, region) {
     if (NY) return axis ? LOC2 : ART;
     return hash2(axis, idx, 77) < LOC2P ? LOC2 : LOC4;
   }
-  const rowOf = (info) => info.half + 2.6;
+  const rowOf = (info) => info.half + K.WALK;
   // bridge lines per water feature
   function bridgeLine(f, axis, idx) {
     const info = lineInfo(axis, idx);
@@ -818,7 +879,7 @@ export function createWorld(seed, region) {
     const key = ekey(kind, i, j);
     let v = infoMemo.get(key);
     if (v === undefined) {
-      v = inBox(kind ? i * CHUNK + 32 : i * CHUNK, kind ? j * CHUNK : j * CHUNK + 32) ? lineInfo(kind, kind ? j : i) : LOC4;
+      v = inBox(kind ? i * CHUNK + 32 : i * CHUNK, kind ? j * CHUNK : j * CHUNK + 32) ? lineInfo(kind, kind ? j : i) : LEG4;
       if (infoMemo.size > 200000) infoMemo.clear();
       infoMemo.set(key, v);
     }
@@ -989,10 +1050,11 @@ export function createWorld(seed, region) {
     return 'Main St';
   }
   let _names = null, _nameIdx = null;
+  const NAME_CAP = 384; // sign-atlas slots: 16 columns x 24 rows (game.js)
   function buildNames() {
     _names = [ROAD_NAMES[region] || 'Main Rd']; _nameIdx = new Map([[_names[0], 0]]);
     const b = bounds();
-    const add = (n) => { if (!_nameIdx.has(n) && _names.length < 256) { _nameIdx.set(n, _names.length); _names.push(n); } };
+    const add = (n) => { if (!_nameIdx.has(n) && _names.length < NAME_CAP) { _nameIdx.set(n, _names.length); _names.push(n); } };
     // sample every lattice cell along each line, so a line that only clips the box is named too
     for (let i = Math.floor(b.x0 / CHUNK) - 1; i <= Math.ceil(b.x1 / CHUNK) + 1; i++) {
       if (!lineInfo(0, i).street) continue;
@@ -1011,7 +1073,7 @@ export function createWorld(seed, region) {
       const r = roadXAtZ(z + CHUNK / 2);
       for (let i = Math.floor((r - 1280) / CHUNK); i <= Math.ceil((r + 1280) / CHUNK); i++) add(streetName(0, i, i * CHUNK, z + CHUNK / 2));
     };
-    for (let k = 0; k < 600 && _names.length < 256; k++) { outLine(J1 + k); if (k % 3 === 2) outLine(J0 - ((k / 3) | 0)); }
+    for (let k = 0; k < 600 && _names.length < NAME_CAP; k++) { outLine(J1 + k); if (k % 3 === 2) outLine(J0 - ((k / 3) | 0)); }
   }
   const signNames = () => _names.slice();
   function signCell(axis, idx, x, z) { // -1 when the name has no plate in the atlas (far outside the box)
@@ -1188,7 +1250,7 @@ export function createWorld(seed, region) {
       else add(2, toX(f.L + f.r + 40, f.z), f.z, `beside ${f.name}`);
     }
     for (let z = CITY.Z0 + 400; z < CITY.Z1 - 200; z += 1100) add(3, toX(-(coastDist(z) - 90), z), z, NY ? 'by the river esplanade' : 'at the end of a beach street');
-    for (const L of landmarks()) if (L.s < 9000 && L.r > 0 && inBox(L.x, L.z)) add(4, L.x + (L.r + 30) * Math.sign(roadXAtZ(L.z) - L.x || 1), L.z + L.r * 0.5, `in the shadow of the ${L.id}`);
+    for (const L of landmarks()) if (L.c === 0 && L.r > 0 && inBox(L.x, L.z)) add(4, L.x + (L.r + 30) * Math.sign(roadXAtZ(L.z) - L.x || 1), L.z + L.r * 0.5, `in the shadow of the ${L.id}`);
     for (const c of cores) for (const [dl, dz] of [[0.35, 0.2], [-0.25, -0.3]]) add(5, toX(c[1] + dl * c[3], c[2] + dz * c[3]), c[2] + dz * c[3], `a back street in ${c[0]}`);
     // snap to streets, keep valid ones, then pick round-robin by category in hash order, at least 280 m apart
     const pool = [[], [], [], [], [], []];
@@ -1199,7 +1261,7 @@ export function createWorld(seed, region) {
     });
     for (const l of pool) l.sort((u, v) => u.r - v.r);
     const out = [];
-    for (const minD of [420, 280, 160, 80]) {
+    for (const minD of [600, 420, 280, 160, 80]) {
       let progress = true;
       while (out.length < 24 && progress) {
         progress = false;
@@ -1212,7 +1274,7 @@ export function createWorld(seed, region) {
       }
     }
     for (let z = CITY.Z0 + 200; out.length < 24 && z < CITY.Z1; z += 157) { // fallback: back streets along the box
-      const p = nearestStreetPoint(toX(600 + ((z * 7) % 2400), z), z);
+      const p = nearestStreetPoint(toX(600 + ((z * 7) % 5600), z), z);
       if (p && inBox(p.x, p.z) && !landmarkNear(p.x, p.z, 6) && out.every((o) => Math.hypot(o.x - p.x, o.z - p.z) >= 80)) out.push({ x: p.x, z: p.z, hint: 'somewhere off the main drag' });
     }
     _spots = out.slice(0, 24).map((c, k) => ({ id: `${region}-${k}`, x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: groundAt(c.x, c.z), hint: c.hint }));
