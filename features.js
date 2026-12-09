@@ -1,7 +1,7 @@
 // features.js — game features hosted by game.js (owned by B4), main thread only.
 // F2 GPS route (world.route → minimap/big-map line + an instanced chevron strip on the road ahead)
 // F4 district cards (a phone-style toast when entering a new district)
-// F5 hidden collectibles (world.hiddenSpots → glowing tokens, pickup within 4 m, saved per region)
+// (F5 hidden collectibles removed at the user's request)
 
 const FLAVOUR = {
   ca: { core: 'Glass towers, freeway ramps, food trucks at noon.', mid: 'Stucco, palms and taco stands.', resid: 'Bungalows, jacarandas, sprinklers ticking.', industrial: 'Warehouses, murals and loading docks.', park: 'Shade, joggers and the smell of eucalyptus.', beach: 'Salt air, skaters and the Pacific.', hills: 'Canyon curves and a view of the basin.', rural: 'Open road, chaparral and big sky.' },
@@ -116,89 +116,10 @@ export function createFeatures(ctx) {
     g.restore();
   }
 
-  // ---- F5 hidden collectibles --------------------------------------------------------------------
-  const LS = 'twolanes.spots.' + REGION_ID;
-  let saved = { found: [], seen: [] };
-  try { const v = JSON.parse(localStorage.getItem(LS) || 'null'); if (v && Array.isArray(v.found)) saved = { found: v.found, seen: v.seen || [] }; } catch (e) { /* storage unavailable */ }
-  const save = () => { try { localStorage.setItem(LS, JSON.stringify(saved)); } catch (e) { /* ignore */ } };
-  function fallbackSpots() { // until world.hiddenSpots exists: deterministic street points in the city box
-    const out = [], r = mulberry32((SEED ^ 0x5f07) >>> 0), b = world.bounds();
-    for (let tries = 0; tries < 400 && out.length < 24; tries++) {
-      const x = b.x0 + (b.x1 - b.x0) * (0.08 + 0.84 * r()), z = b.z0 + (b.z1 - b.z0) * (0.08 + 0.84 * r());
-      const p = world.nearestStreetPoint(x, z);
-      if (!p || Math.hypot(p.x - x, p.z - z) > 60 || out.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 300)) continue;
-      out.push({ id: `${REGION_ID}-${Math.round(p.x)}-${Math.round(p.z)}`, x: p.x, z: p.z, hint: 'a street corner' });
-    }
-    return out;
-  }
-  let spots = [];
-  try { spots = world.hiddenSpots ? world.hiddenSpots() : []; } catch (e) { console.warn('hiddenSpots failed', e); }
-  if (!spots || spots.length < 12) spots = fallbackSpots();
-  spots = spots.map((s, i) => ({ ...s, id: String(s.id ?? i), found: false, seen: false }));
-  for (const s of spots) { s.found = saved.found.includes(s.id); s.seen = s.found || saved.seen.includes(s.id); }
-  const tokGeo = (() => { // a spinning coin + a faint light column (one geometry, vertex colours, additive)
-    const coin = new THREE.CylinderGeometry(0.75, 0.75, 0.14, 24).rotateX(Math.PI / 2).translate(0, 1.4, 0);
-    const ring = new THREE.TorusGeometry(0.95, 0.06, 6, 28).translate(0, 1.4, 0);
-    const col = new THREE.CylinderGeometry(0.35, 0.6, 26, 10, 1, true).translate(0, 13, 0);
-    const parts = [[coin, [3.2, 2.2, 0.6], [3.2, 2.2, 0.6]], [ring, [2.6, 0.5, 2.2], [2.6, 0.5, 2.2]], [col, [0.5, 0.3, 0.12], [0, 0, 0]]];
-    const pos = [], colr = [], idx = []; let base = 0;
-    for (const [gm, c0, c1] of parts) {
-      const g = gm, P = g.attributes.position;
-      let ymin = Infinity, ymax = -Infinity; for (let i = 0; i < P.count; i++) { ymin = Math.min(ymin, P.getY(i)); ymax = Math.max(ymax, P.getY(i)); }
-      for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); const t = (P.getY(i) - ymin) / Math.max(1e-3, ymax - ymin); colr.push(c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t); }
-      const I = g.index.array; for (let i = 0; i < I.length; i++) idx.push(I[i] + base);
-      base += P.count;
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx);
-    return g;
-  })();
-  const tokens = new THREE.InstancedMesh(tokGeo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }), Math.max(1, spots.length));
-  tokens.frustumCulled = false; tokens.renderOrder = 4;
-  scene.add(tokens);
-  for (const s of spots) { s.y0 = Number.isFinite(s.y) ? s.y : null; s.y = s.y0 ?? groundAt(s.x, s.z); }
-  const foundN = () => spots.filter((s) => s.found).length;
-  function updateHudCount() { const el = $('spots'); if (el) { el.textContent = `◆ ${foundN()}/${spots.length}`; el.hidden = false; } }
-  updateHudCount();
-  let tokT = 0;
-  function updateSpots(dt, st) {
-    tokT += dt;
-    let k = 0, dirty = false;
-    for (const s of spots) {
-      const dx = s.x - st.x, dz = s.z - st.z, d2 = dx * dx + dz * dz;
-      if (!s.seen && d2 < 150 * 150) { s.seen = true; saved.seen.push(s.id); dirty = true; }
-      if (!s.found && st.started && d2 < 16 && Math.abs((st.y ?? s.y) - s.y) < 6) {
-        s.found = true; saved.found.push(s.id); dirty = true;
-        const n = foundN();
-        toast(`Hidden spot found · ${n}/${spots.length}${s.hint ? ' · ' + s.hint : ''}`);
-        if (ctx.chime) ctx.chime();
-        updateHudCount();
-      }
-      if (s.found || d2 > 600 * 600) continue;
-      if (s.y0 === null) s.y = groundAt(s.x, s.z);
-      _p.set(s.x, s.y + 0.25 * Math.sin(tokT * 2 + s.x), s.z); _q.setFromEuler(_e.set(0, tokT * 1.8 + s.z, 0)); _s.setScalar(1);
-      tokens.setMatrixAt(k++, _m.compose(_p, _q, _s));
-    }
-    tokens.count = k; tokens.instanceMatrix.needsUpdate = true;
-    if (dirty) save();
-  }
-  function drawSpots(g, P, scale) { // big map: seen spots as diamonds, found ones filled
-    g.save();
-    for (const s of spots) {
-      if (!s.seen) continue;
-      const [x, y] = P(s.x, s.z), r = 5;
-      g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
-      g.fillStyle = s.found ? '#e62ac8' : 'rgba(255,255,255,.85)'; g.strokeStyle = '#3a1038'; g.lineWidth = 1.5; g.fill(); g.stroke();
-    }
-    g.restore();
-  }
 
   return {
-    update(dt, st) { updateCard(dt, st); updateRoute(dt, st); updateSpots(dt, st); },
-    setDest, drawRoute, drawSpots, showCard,
+    update(dt, st) { updateCard(dt, st); updateRoute(dt, st); },
+    setDest, drawRoute, drawSpots() {}, showCard,
     route: () => (R.pts ? { n: R.pts.length, approx: R.approx, ms: R.ms, pts: R.pts } : null),
-    spots: () => spots.map((s) => ({ id: s.id, x: s.x, z: s.z, y: s.y, found: s.found, seen: s.seen, hint: s.hint })),
-    spotCount: () => ({ found: foundN(), total: spots.length }),
-    resetSpots() { saved = { found: [], seen: [] }; save(); for (const s of spots) { s.found = s.seen = false; } updateHudCount(); },
   };
 }

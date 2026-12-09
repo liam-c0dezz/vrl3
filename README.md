@@ -31,7 +31,6 @@ Four cities. Each has hand-modelled landmarks along the drive: recognisable appr
 - **Destinations:** a tall orange beacon marks the spot over the rooftops, the minimap pins it (on the rim when it's off the map), and the HUD shows its name, distance and a direction arrow. Reach it and the destination clears.
 - **GPS route:** with a destination set, the route along the streets shows as a magenta line on the minimap and the city map, and as glowing chevrons on the road ahead. Leave the route and it re-plans within a couple of seconds.
 - **District cards:** entering a new district slides in a card with its name, the city and a line about the place.
-- **Hidden spots:** 24 glowing tokens per city, tucked under bridges, at alley ends, in park corners and on piers. Drive within 4 m to collect one. The HUD counts them (◆ 3/24), the city map marks the ones you've come within 150 m of, and progress is saved per city.
 - **Minimap** (bottom left, Shift+B to hide) shows the real footprints of nearby buildings, the streets, parks and landmarks. O (or a tap) switches its range between 0.3 mi, 0.7 mi and 1.9 mi (420 m, 1.2 km, 3 km), and the street you're on is named under it.
 - **The main street** is a four-lane boulevard, two lanes each way, with dashed lane lines and a signal over every lane.
 - **Side streets** at every intersection lead into a grid of real four-lane back streets, every 64 m, with centre and edge lines and zebra crossings at each corner. You can leave the main road and explore. Buildings are solid.

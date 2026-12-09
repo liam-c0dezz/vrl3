@@ -218,8 +218,6 @@ body.region-chi #title .sky { background: linear-gradient(180deg, #0c1624 0%, #1
 body.region-ny #title .sky { background: linear-gradient(180deg, #120f1a 0%, #2a2238 40%, #8a5a4a 72%, #f0b25a 100%); }
 
 /* ---------- features: hidden-spot counter, district card ---------- */
-#spots { margin-top: var(--s1); font-size: 13px; font-weight: 700; letter-spacing: .04em; color: #f6a8ea; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
-#spots[hidden] { display: none; }
 #dcard { position: fixed; top: var(--s3); left: 50%; transform: translate(-50%, -140%); min-width: 240px; max-width: min(420px, calc(100vw - 32px));
   display: flex; flex-direction: column; gap: 2px; padding: 12px 18px 14px; border-radius: 14px; background: var(--panel); border-left: 4px solid var(--accent);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); pointer-events: none;

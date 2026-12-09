@@ -701,7 +701,7 @@ function upload(m) {
     pending.delete('s' + m.k);
     if (segments.has(m.k) || !segWanted(m.k)) return;
     segments.set(m.k, { meshes: meshesFrom(m.groups, m.ox, m.oz), lights: m.lights, foot: m.foot, footS: m.footS });
-    footAt.dirty = true;
+    footAt.dirty = true; cacheSegFoot(m.k, m.foot);
   }
 }
 function dispose(entry) { for (const mesh of entry.meshes) { scene.remove(mesh); mesh.geometry.dispose(); } }
@@ -2163,6 +2163,20 @@ function cacheFoot(cx, cz, f) {
   if (footCache.size > 25000) footCache.delete(footCache.keys().next().value);
   if (typeof tilesFootAdded === 'function') tilesFootAdded(cx, cz);
 }
+// the boulevard's own buildings (built per road segment, not per chunk): binned into chunks so the maps show them too
+const segFoot = new Map(), segFootSeen = new Set();
+function cacheSegFoot(k, f) {
+  if (!f || !f.length || segFootSeen.has(k)) return;
+  segFootSeen.add(k);
+  const touched = new Set();
+  for (let i = 0; i + 4 < f.length; i += 5) {
+    const cx = Math.floor(f[i] / CHUNK), cz = Math.floor(f[i + 1] / CHUNK), key = hkey(cx, cz);
+    let a = segFoot.get(key); if (!a) { a = []; segFoot.set(key, a); }
+    a.push(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
+    if (!touched.has(key)) { touched.add(key); if (typeof tilesFootAdded === 'function') tilesFootAdded(cx, cz); }
+  }
+  if (segFootSeen.size > 4000) { segFootSeen.clear(); } // only a guard; re-adding a segment's buildings is avoided while it stays loaded
+}
 // ---- map colours: district kinds are tinted over the region's paper colour
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const mixHex = (a, b, t) => { const p = hexRgb(a), q = hexRgb(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
@@ -2237,12 +2251,16 @@ function bakeTile(z, tx, tz) {
       const eW = world.edgeOn(0, cx, cz), eE = world.edgeOn(0, cx + 1, cz), eS = world.edgeOn(1, cx, cz), eN = world.edgeOn(1, cx, cz + 1);
       const pk = world.parkAt(cx, cz);
       if (!pk && !(eW || eE || eS || eN)) continue;
-      const hw = K.GRID_HALF + 0.5, inX0 = eW ? hw : 0, inX1 = eE ? hw : 0, inZ0 = eS ? hw : 0, inZ1 = eN ? hw : 0;
-      const [ax, ay] = P(xa + inX0, za + inZ0), [bx, by] = P(xa + CHUNK - inX1, za + CHUNK - inZ1);
+      // the same widths the 3D world uses: each street's own half-width (wider in the city box), then its sidewalk (3.6 m in the box, 2.6 m on legacy back streets)
+      const mx = xa + CHUNK / 2, mz = za + CHUNK / 2;
+      const half = (e, kd, i, x, zz) => (e ? (lineAt(kd, i, x, zz).half || K.GRID_HALF) : 0);
+      const walk = (h) => (!h ? 0 : world.inBox(mx, mz) ? K.WALK : 2.6);
+      const hW = half(eW, 0, cx, xa, mz), hE = half(eE, 0, cx + 1, xa + CHUNK, mz), hS = half(eS, 1, cz, mx, za), hN = half(eN, 1, cz + 1, mx, za + CHUNK);
+      const [ax, ay] = P(xa + hW, za + hS), [bx, by] = P(xa + CHUNK - hE, za + CHUNK - hN);
       if (street && !pk) { g.fillStyle = MAP_WALK; g.fillRect(bx, by, ax - bx, ay - by); }
-      const ins = street && !pk ? K.SIDEWALK * k : 0;
+      const sw = street && !pk ? 1 : 0, iW = walk(hW) * k * sw, iE = walk(hE) * k * sw, iS = walk(hS) * k * sw, iN = walk(hN) * k * sw;
       g.fillStyle = pk ? MAP_PARK : MAP_BLOCK;
-      g.fillRect(bx + (eE ? ins : 0), by + (eN ? ins : 0), ax - bx - (eE ? ins : 0) - (eW ? ins : 0), ay - by - (eN ? ins : 0) - (eS ? ins : 0));
+      g.fillRect(bx + iE, by + iN, ax - bx - iE - iW, ay - by - iN - iS);
     }
     // streets: arterial casing first, then fills; bridges cased dark with a light deck
     const segs = [];
@@ -2283,8 +2301,7 @@ function bakeTile(z, tx, tz) {
     if (street) { // buildings we have seen (real footprints)
       g.fillStyle = MAP_BLDG;
       for (let cx = c0 - 1; cx <= c1 + 1; cx++) for (let cz = r0 - 1; cz <= r1 + 1; cz++) {
-        const f = footCache.get(hkey(cx, cz)); if (!f) continue;
-        for (let i = 0; i + 4 < f.length; i += 5) {
+        for (const f of [footCache.get(hkey(cx, cz)), segFoot.get(hkey(cx, cz))]) if (f) for (let i = 0; i + 4 < f.length; i += 5) {
           const x = f[i], zz = f[i + 1], cs = Math.cos(f[i + 2]), sn = Math.sin(f[i + 2]), hx = f[i + 3] - 0.2, hz = f[i + 4] - 0.2;
           g.beginPath();
           [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].forEach(([a, b], q) => { const [px, py] = P(x + a * cs + b * sn, zz - a * sn + b * cs); q ? g.lineTo(px, py) : g.moveTo(px, py); });
@@ -3187,7 +3204,7 @@ buildGarage();
 }
 let last = performance.now(), bootFrames = 0, frameEma = 1 / 60, resTimer = 0, loadPct = 0;
 const _hz = new THREE.Vector3();
-// ---- features (GPS route, district cards, hidden spots)
+// ---- features (GPS route, district cards)
 const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt, mulberry32, SEED, toast: (m) => toast(m),
   chime() {
     if (!audio.ctx || !audio.on) return;
@@ -3319,7 +3336,7 @@ window.__game = {
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
   setWeatherMode: (i) => setWeatherMode(i, false), weather: () => ({ mode: WEATHER_MODES[weatherMode], storm: storm.k, flash: storm.flash, fog: fogBank.k, rain }),
-  debug: { renderer, rtHDR, MATS, compU, seasonU },
+  debug: { renderer, rtHDR, MATS, compU, seasonU, photoCam: (yaw, pitch, dist) => { setPhoto(true); Object.assign(photo, { yaw, pitch, dist }); } }, // tests: a fixed photo camera (e.g. straight down to compare with the map)
   features: FXs, post: () => ({ ao: !!AO && compU.aoOn.value > 0.5, refl: compU.reflOn.value > 0.5, fxaa: compU.fxaa.value > 0.5, horizonY: compU.horizonY.value }),
   state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size, wetTime, simT, y: car.y, mapRange: settings.mapRange }),
 };

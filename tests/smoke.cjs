@@ -291,20 +291,11 @@ async function newChecks(page, tag, mobile) {
   await page.keyboard.press('KeyB'); await waitFrames(page, 2);
 }
 
-// ---- B4 graphics + features: post passes per device, weather modes, hidden spots
+// ---- B4 graphics + features: post passes per device, weather modes
 async function featureChecks(page, tag, mobile) {
   const post = await page.evaluate(() => window.__game.post());
   check(`${tag}: post passes match the device (AO ${mobile ? 'off' : 'on'}, FXAA on)`, post.fxaa && post.ao === !mobile, JSON.stringify(post));
-  const spots = await page.evaluate(() => window.__game.features.spotCount());
-  check(`${tag}: hidden spots are placed (≥ 20)`, spots.total >= 20, `${spots.found}/${spots.total}`);
-  const got = await page.evaluate(() => {
-    const g = window.__game, s = g.features.spots().find((q) => !q.found); if (!s) return null;
-    g.setAuto(false); g.setPlayer({ x: s.x, z: s.z, h: 0 }); return s.id;
-  });
-  await waitFrames(page, 12);
-  const after = await page.evaluate((id) => ({ n: window.__game.features.spotCount().found, hud: document.getElementById('spots').textContent, f: window.__game.features.spots().find((q) => q.id === id) }), got);
-  check(`${tag}: driving onto a hidden spot collects it`, !!got && after.n === spots.found + 1 && after.f.found && after.hud.includes(`${after.n}/`), `${after.hud}`);
-  await page.evaluate(() => { window.__game.features.resetSpots(); window.__game.returnToRoad(); window.__game.setAuto(true); });
+  check(`${tag}: no hidden-spot tokens or counter`, await page.evaluate(() => !document.getElementById('spots') && !window.__game.features.spotCount), '');
   if (mobile) return;
   const modes = [];
   for (let i = 0; i < 5; i++) { await page.keyboard.press('KeyI'); await waitFrames(page, 3); modes.push(await page.evaluate(() => window.__game.weather().mode)); }
