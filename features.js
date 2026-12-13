@@ -12,7 +12,8 @@ const FLAVOUR = {
 const CITY = { ca: 'Los Angeles', sf: 'Miami', chi: 'Chicago', ny: 'New York' };
 
 export function createFeatures(ctx) {
-  const { THREE, scene, world, REGION_ID, MOBILE, toast, groundAt, mulberry32, SEED } = ctx;
+  const { THREE, scene, world, REGION_ID, MOBILE, toast, groundAt } = ctx;
+  try { localStorage.removeItem('twolanes.spots.' + REGION_ID); } catch (e) { /* storage unavailable */ } // the removed hidden-spot progress
   const $ = (id) => document.getElementById(id);
 
   // ---- F4 district card ---------------------------------------------------------------------
@@ -119,7 +120,7 @@ export function createFeatures(ctx) {
 
   return {
     update(dt, st) { updateCard(dt, st); updateRoute(dt, st); },
-    setDest, drawRoute, drawSpots() {}, showCard,
+    setDest, drawRoute, showCard,
     route: () => (R.pts ? { n: R.pts.length, approx: R.approx, ms: R.ms, pts: R.pts } : null),
   };
 }
