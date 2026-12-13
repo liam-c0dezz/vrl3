@@ -1626,6 +1626,7 @@ const copPool = Array.from({ length: 4 }, () => {
   }
   const rig = carsLib.buildProcedural(CARS.find((c) => c.id === 'gran'), { lod: true, paint: copPaint });
   rig.car.remove(rig.beam, rig.beam.target);
+  rig.car.scale.setScalar(K.NPC_SCALE || 1); rig.car.userData.baseScale = K.NPC_SCALE || 1; // same size as the other cruisers
   rig.car.userData.half = carHalf(rig); rig.car.rotation.order = 'YXZ';
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.36, 1.6), new THREE.MeshStandardMaterial({ color: 0xf4f1ec, roughness: 0.4 })); door.position.set(0, 0.6, 0); rig.car.add(door);
   const r = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.22), copRed), b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.22), copBlue);
@@ -2163,19 +2164,27 @@ function cacheFoot(cx, cz, f) {
   if (footCache.size > 25000) footCache.delete(footCache.keys().next().value);
   if (typeof tilesFootAdded === 'function') tilesFootAdded(cx, cz);
 }
-// the boulevard's own buildings (built per road segment, not per chunk): binned into chunks so the maps show them too
-const segFoot = new Map(), segFootSeen = new Set();
+// the boulevard's own buildings (built per road segment, not per chunk): binned into chunks so the maps show them too.
+// Stored per segment, so a segment that loads again replaces its entries, and the oldest segments are evicted.
+const segFoot = new Map(), segFootChunks = new Map(); // chunk key -> Map(segment -> footprints); segment -> chunk keys
 function cacheSegFoot(k, f) {
-  if (!f || !f.length || segFootSeen.has(k)) return;
-  segFootSeen.add(k);
-  const touched = new Set();
+  if (!f || !f.length || segFootChunks.has(k)) return;
+  const bins = new Map();
   for (let i = 0; i + 4 < f.length; i += 5) {
     const cx = Math.floor(f[i] / CHUNK), cz = Math.floor(f[i + 1] / CHUNK), key = hkey(cx, cz);
-    let a = segFoot.get(key); if (!a) { a = []; segFoot.set(key, a); }
-    a.push(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
-    if (!touched.has(key)) { touched.add(key); if (typeof tilesFootAdded === 'function') tilesFootAdded(cx, cz); }
+    let a = bins.get(key); if (!a) { a = { cx, cz, f: [] }; bins.set(key, a); }
+    a.f.push(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
   }
-  if (segFootSeen.size > 4000) { segFootSeen.clear(); } // only a guard; re-adding a segment's buildings is avoided while it stays loaded
+  for (const [key, a] of bins) {
+    let m = segFoot.get(key); if (!m) { m = new Map(); segFoot.set(key, m); }
+    m.set(k, a.f);
+    if (typeof tilesFootAdded === 'function') tilesFootAdded(a.cx, a.cz);
+  }
+  segFootChunks.set(k, [...bins.keys()]);
+  if (segFootChunks.size > 4000) { // evict the oldest segment (Map keeps insertion order)
+    const [k0, keys] = segFootChunks.entries().next().value; segFootChunks.delete(k0);
+    for (const key of keys) { const m = segFoot.get(key); if (m) { m.delete(k0); if (!m.size) segFoot.delete(key); } }
+  }
 }
 // ---- map colours: district kinds are tinted over the region's paper colour
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
@@ -2254,11 +2263,11 @@ function bakeTile(z, tx, tz) {
       // the same widths the 3D world uses: each street's own half-width (wider in the city box), then its sidewalk (3.6 m in the box, 2.6 m on legacy back streets)
       const mx = xa + CHUNK / 2, mz = za + CHUNK / 2;
       const half = (e, kd, i, x, zz) => (e ? (lineAt(kd, i, x, zz).half || K.GRID_HALF) : 0);
-      const walk = (h) => (!h ? 0 : world.inBox(mx, mz) ? K.WALK : 2.6);
+      const walk = (h, x, zz) => (!h ? 0 : world.inBox(x, zz) ? K.WALK : 2.6); // in-box or legacy, per edge at its midpoint (as world.edgeInfo decides)
       const hW = half(eW, 0, cx, xa, mz), hE = half(eE, 0, cx + 1, xa + CHUNK, mz), hS = half(eS, 1, cz, mx, za), hN = half(eN, 1, cz + 1, mx, za + CHUNK);
       const [ax, ay] = P(xa + hW, za + hS), [bx, by] = P(xa + CHUNK - hE, za + CHUNK - hN);
       if (street && !pk) { g.fillStyle = MAP_WALK; g.fillRect(bx, by, ax - bx, ay - by); }
-      const sw = street && !pk ? 1 : 0, iW = walk(hW) * k * sw, iE = walk(hE) * k * sw, iS = walk(hS) * k * sw, iN = walk(hN) * k * sw;
+      const sw = street && !pk ? 1 : 0, iW = walk(hW, xa, mz) * k * sw, iE = walk(hE, xa + CHUNK, mz) * k * sw, iS = walk(hS, mx, za) * k * sw, iN = walk(hN, mx, za + CHUNK) * k * sw;
       g.fillStyle = pk ? MAP_PARK : MAP_BLOCK;
       g.fillRect(bx + iE, by + iN, ax - bx - iE - iW, ay - by - iN - iS);
     }
@@ -2301,7 +2310,8 @@ function bakeTile(z, tx, tz) {
     if (street) { // buildings we have seen (real footprints)
       g.fillStyle = MAP_BLDG;
       for (let cx = c0 - 1; cx <= c1 + 1; cx++) for (let cz = r0 - 1; cz <= r1 + 1; cz++) {
-        for (const f of [footCache.get(hkey(cx, cz)), segFoot.get(hkey(cx, cz))]) if (f) for (let i = 0; i + 4 < f.length; i += 5) {
+        const sm = segFoot.get(hkey(cx, cz));
+        for (const f of [footCache.get(hkey(cx, cz)), ...(sm ? sm.values() : [])]) if (f) for (let i = 0; i + 4 < f.length; i += 5) {
           const x = f[i], zz = f[i + 1], cs = Math.cos(f[i + 2]), sn = Math.sin(f[i + 2]), hx = f[i + 3] - 0.2, hz = f[i + 4] - 0.2;
           g.beginPath();
           [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].forEach(([a, b], q) => { const [px, py] = P(x + a * cs + b * sn, zz - a * sn + b * cs); q ? g.lineTo(px, py) : g.moveTo(px, py); });
@@ -2629,7 +2639,7 @@ function drawBigMap() {
   g.restore();
   const P = (x, zz) => [Wc / 2 - (x - cx) * s, Hc / 2 - (zz - cz) * s], R2 = ((Math.hypot(Wc, Hc) / 2 + 40) / s) ** 2;
   drawBoulevard(g, P, s, cx, cz, R2);
-  FXs.drawRoute(g, P, 4); FXs.drawSpots(g, P, s);
+  FXs.drawRoute(g, P, 4);
   if (s >= 0.25) drawNpcDots(g, P, cx, cz, R2);
   const occ = makeOcc(Wc, Hc), F = bmFree(), barY = F.y1;
   // no labels under the UI: the info panel, the button bar, the compass, the scale bar and the legend
@@ -3205,7 +3215,7 @@ buildGarage();
 let last = performance.now(), bootFrames = 0, frameEma = 1 / 60, resTimer = 0, loadPct = 0;
 const _hz = new THREE.Vector3();
 // ---- features (GPS route, district cards)
-const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt, mulberry32, SEED, toast: (m) => toast(m),
+const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt, toast: (m) => toast(m),
   chime() {
     if (!audio.ctx || !audio.on) return;
     const t = audio.ctx.currentTime;
