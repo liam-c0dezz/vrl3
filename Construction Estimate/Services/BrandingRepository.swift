@@ -202,6 +202,12 @@ enum BrandingRepository {
                 .execute()
         } catch {
             _ = try? await supabase.storage.from(bucket).remove(paths: [path])
+            // The database enforces the 6-logo limit too (e.g. a logo added from
+            // another device); show the friendly message instead of a generic one.
+            let detail = String(describing: error)
+            if detail.contains("up to 6 logos") {
+                throw BrandingError.libraryFull
+            }
             throw error
         }
 
