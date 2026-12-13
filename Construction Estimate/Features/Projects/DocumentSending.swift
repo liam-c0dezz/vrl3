@@ -460,6 +460,9 @@ struct DocumentPDFPreviewSheet: View {
                     }
                 }
         }
+        // The PDF reads the logo library and default theme; loading them
+        // re-renders the preview with the right branding.
+        .task { await BrandingStore.shared.refreshIfNeeded() }
     }
 }
 

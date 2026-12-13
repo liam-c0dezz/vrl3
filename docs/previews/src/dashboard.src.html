@@ -136,9 +136,9 @@ textarea.field{min-height:130px;resize:vertical;line-height:1.45}
 @property --doc-brand-ink{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
 @property --doc-brand-tint{syntax:"<color>";inherits:true;initial-value:#EDF1F7}
 @property --doc-brand-line{syntax:"<color>";inherits:true;initial-value:#C9D5E6}
-.bpv{position:sticky;top:-10px;z-index:2;margin:6px -20px 0;padding:10px 20px 12px;background:linear-gradient(rgba(250,252,255,.98) 82%,rgba(250,252,255,0))}
+.bpv{position:sticky;top:-10px;z-index:2;margin:6px -20px 0;padding:10px 20px 14px;background:linear-gradient(#FAFCFF 90%,rgba(250,252,255,0))}
 .bpv .seg{margin:0 0 10px}
-.bstage{display:grid;max-height:36dvh;overflow:auto;border-radius:16px;padding:10px;background:rgba(11,46,90,.06);overscroll-behavior:contain}
+.bstage{display:grid;max-height:36dvh;overflow:auto;border-radius:16px;padding:10px;background:#E9EEF5;overscroll-behavior:contain}
 .bstage>.doc{grid-area:1/1}
 .bstage .paper{zoom:.64}
 .bgrp{padding:14px 0 4px;border-top:.7px solid rgba(11,46,90,.08);margin-top:12px}
@@ -188,7 +188,10 @@ table.d-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .d-sec{margin-top:calc(18px * var(--doc-space))}.d-sec h5{margin:0 0 6px;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--doc-brand)}
 .d-box{margin:0;padding:10px 12px;border-radius:var(--doc-radius);background:#F6F7F9;color:#52545A;font-size:12.5px;white-space:pre-wrap}
 .d-foot{margin-top:calc(18px * var(--doc-space));padding-top:10px;border-top:1px solid #EEF0F3;text-align:center;color:#8A8D94;font-size:11px;white-space:pre-wrap}
-.doc--classic .d-head{background:var(--doc-brand);color:var(--doc-brand-ink)}
+.doc--classic .d-head{background:var(--doc-brand);color:var(--doc-brand-ink);box-shadow:inset 0 -3px 0 var(--doc-accent)}
+.d-table tr.c td{color:var(--doc-accent)!important}
+.d-sec li::marker{color:var(--doc-accent);font-weight:700}
+.doc--modern .d-kind{color:var(--doc-accent)!important}
 .doc--classic .d-logo{padding:6px 8px;border-radius:max(4px,var(--doc-radius));background:#fff}
 .doc--classic .d-table th{background:var(--doc-brand);color:var(--doc-brand-ink)}
 .doc--classic .d-totals .grand{background:var(--doc-brand-tint)}

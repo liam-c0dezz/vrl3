@@ -47,6 +47,8 @@ struct InvoiceDetailView: View {
     @State private var documentStore = ProjectDocumentStore()
     @State private var showingInvoiceOptions = false
     @State private var subscriptionError: String?
+    @State private var showingStylePicker = false
+    @State private var branding = BrandingStore.shared
 
     private let brandBlue = AppBrand.accent
 
@@ -189,8 +191,15 @@ struct InvoiceDetailView: View {
                     onSave?(invoice)
                     showSendSheet = false
                     dismiss()
+                },
+                onInvoiceSent: { sent in
+                    invoice.appearance = sent.appearance
                 }
             )
+        }
+        .sheet(isPresented: $showingStylePicker) {
+            DocumentThemePickerSheet(appearance: appearanceBinding, kind: .invoice)
+                .presentationDetents([.large])
         }
         .fullScreenCover(isPresented: $showRenderCreation, onDismiss: {
             Task { await loadProjectRender() }
@@ -228,6 +237,7 @@ struct InvoiceDetailView: View {
             if !businessSettingsStore.hasLoaded {
                 await businessSettingsStore.refresh()
             }
+            await branding.refreshIfNeeded()
             if invoice.companyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 invoice.companyName = businessSettingsStore.profile.businessName
             }
@@ -337,6 +347,11 @@ struct InvoiceDetailView: View {
 
             paymentMethodsSection
 
+            // Logo, colors and layout for this invoice's PDF
+            DocumentStyleRow(theme: OutgoingDocument.invoice(invoice).resolvedTheme) {
+                showingStylePicker = true
+            }
+
             // Attachments
             attachmentsSection
 
@@ -432,6 +447,22 @@ struct InvoiceDetailView: View {
         invoice.renderId = selected.id
         invoice.includeRender = true
         renderImages = try? await renderStore.images(for: selected)
+    }
+
+    // MARK: - Style
+
+    /// The invoice's appearance, starting from a frozen copy of the business
+    /// default the first time the user styles it.
+    private var appearanceBinding: Binding<DocumentAppearance> {
+        Binding(
+            get: {
+                invoice.appearance ?? DocumentAppearance(
+                    businessName: invoice.companyName,
+                    theme: OutgoingDocument.invoice(invoice).resolvedTheme
+                )
+            },
+            set: { invoice.appearance = $0 }
+        )
     }
 
     // MARK: - Company

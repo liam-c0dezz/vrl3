@@ -373,6 +373,234 @@ struct Construction_EstimateTests {
         legacy.removeValue(forKey: "appearance")
         let oldEstimate = try JSONDecoder().decode(Estimate.self, from: JSONSerialization.data(withJSONObject: legacy))
         #expect(oldEstimate.appearance == nil)
+
+        // A frozen DocumentTheme overrides the legacy accent and survives a round trip.
+        var themed = estimate
+        var forest = DocumentTheme(template: .modern, footerText: "Licensed and insured")
+        forest.apply(try #require(DocumentTheme.presets.first { $0.id == "forest" }))
+        themed.appearance = EstimateAppearance(businessName: "Northside Builders", theme: forest)
+        let themedRestored = try JSONDecoder().decode(Estimate.self, from: JSONEncoder().encode(themed))
+        #expect(themedRestored.appearance?.theme == forest)
+        #expect(themedRestored.appearance.resolvedTheme(businessDefault: DocumentTheme()).brandColor == "#287052")
+        let themedPDF = try #require(PDFDocument(data: OutgoingDocument.estimate(themedRestored).pdfData(client: nil)))
+        #expect(themedPDF.string?.contains("Licensed and insured") == true)
+    }
+
+    // MARK: - Document theme
+
+    @MainActor @Test func documentThemeDecodesEmptyAndInvalidValuesToDefaults() throws {
+        let empty = try JSONDecoder().decode(DocumentTheme.self, from: Data("{}".utf8))
+        #expect(empty == DocumentTheme())
+        #expect(empty.template == .classic)
+        #expect(empty.brandColor == "#1D5297")
+        #expect(empty.accentColor == "#347FE5")
+        #expect(empty.font == .system)
+        #expect(empty.density == .comfortable)
+        #expect(empty.logoId == nil)
+        #expect(empty.logoSize == .medium)
+        #expect(empty.show == DocumentThemeShow())
+        #expect(empty.footerText.isEmpty)
+
+        let longFooter = String(repeating: "a", count: 250)
+        let messy = """
+        {"version": 7, "template": "fancy", "brandColor": "red", "accentColor": "#12345G",
+         "font": 5, "density": "airy", "logoId": "not-a-uuid", "logoSize": "huge",
+         "show": {"notes": false, "footer": "yes"}, "footerText": "\(longFooter)",
+         "somethingNew": {"nested": true}}
+        """
+        let theme = try JSONDecoder().decode(DocumentTheme.self, from: Data(messy.utf8))
+        #expect(theme.version == 1)
+        #expect(theme.template == .classic)
+        #expect(theme.brandColor == DocumentTheme.defaultBrandColor)
+        #expect(theme.accentColor == DocumentTheme.defaultAccentColor)
+        #expect(theme.font == .system)
+        #expect(theme.density == .comfortable)
+        #expect(theme.logoId == nil)
+        #expect(theme.logoSize == .medium)
+        #expect(theme.show.notes == false)
+        #expect(theme.show.footer == true)
+        #expect(theme.show.logo == true)
+        #expect(theme.footerText.count == DocumentTheme.footerTextLimit)
+
+        // A theme that is not even an object normalizes instead of failing the document.
+        let appearance = try JSONDecoder().decode(
+            EstimateAppearance.self,
+            from: Data(#"{"businessName": "X", "theme": "classic"}"#.utf8)
+        )
+        #expect(appearance.businessName == "X")
+        #expect(appearance.theme == DocumentTheme())
+    }
+
+    @MainActor @Test func documentThemeNormalizesAndRoundTrips() throws {
+        let logoID = UUID()
+        let raw = """
+        {"template": "minimal", "brandColor": "#b4532a", "accentColor": "#e08a4f", "font": "serif",
+         "density": "compact", "logoId": "\(logoID.uuidString)", "logoSize": "large",
+         "show": {"businessContact": false}, "footerText": "Thanks!"}
+        """
+        let theme = try JSONDecoder().decode(DocumentTheme.self, from: Data(raw.utf8))
+        #expect(theme.template == .minimal)
+        #expect(theme.brandColor == "#B4532A")
+        #expect(theme.accentColor == "#E08A4F")
+        #expect(theme.font == .serif)
+        #expect(theme.density == .compact)
+        #expect(theme.logoId == logoID.uuidString.lowercased())
+        #expect(theme.logoUUID == logoID)
+        #expect(theme.logoSize == .large)
+        #expect(theme.show.businessContact == false)
+        #expect(theme.show.paymentTerms == true)
+        #expect(theme.matchingPreset?.id == "terracotta")
+        #expect(theme.radius == 0)
+        #expect(theme.spacing == 0.82)
+        #expect(theme.logoHeight == 72)
+
+        let encoded = try JSONEncoder().encode(theme)
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["version"] as? Int == 1)
+        #expect(object["brandColor"] as? String == "#B4532A")
+        #expect(object["logoId"] as? String == logoID.uuidString.lowercased())
+        #expect(try JSONDecoder().decode(DocumentTheme.self, from: encoded) == theme)
+
+        var noLogo = theme
+        noLogo.setLogo(nil)
+        let noLogoObject = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(noLogo)) as? [String: Any]
+        )
+        #expect(noLogoObject["logoId"] is NSNull)
+
+        var custom = DocumentTheme()
+        custom.brandColor = "#abcdef"
+        custom.footerText = String(repeating: "b", count: 300)
+        #expect(custom.normalized.brandColor == "#ABCDEF")
+        #expect(custom.normalized.footerText.count == 200)
+        #expect(custom.normalized.matchingPreset == nil)
+        #expect(DocumentTheme(brandColor: "nope").brandColor == DocumentTheme.defaultBrandColor)
+    }
+
+    @MainActor @Test func documentThemePresetsAreValidAndUnique() {
+        #expect(DocumentTheme.presets.map(\.id) == ["easybid", "navy", "forest", "graphite", "terracotta", "plum", "teal", "slate"])
+        for preset in DocumentTheme.presets {
+            #expect(DocumentTheme.normalizedHex(preset.brandColor) == preset.brandColor)
+            #expect(DocumentTheme.normalizedHex(preset.accentColor) == preset.accentColor)
+        }
+        #expect(DocumentTheme().matchingPreset?.id == "easybid")
+        #expect(DocumentTheme.legacyAccentBrandColors == [
+            "blue": "#285C9B", "black": "#202124", "gray": "#60646C", "green": "#287052",
+        ])
+    }
+
+    @MainActor @Test func legacyEstimateAppearanceStillDecodesAndResolves() throws {
+        let business = DocumentTheme(template: .modern, brandColor: "#5B3A8E", accentColor: "#8E6CC9")
+
+        let green = try JSONDecoder().decode(EstimateAppearance.self, from: Data(#"{"accent":"green","businessName":"Acme"}"#.utf8))
+        #expect(green.accent == .green)
+        #expect(green.businessName == "Acme")
+        #expect(green.theme == nil)
+        let greenTheme = green.resolvedTheme(businessDefault: business)
+        #expect(greenTheme.brandColor == "#287052")
+        #expect(greenTheme.accentColor == "#8E6CC9")
+        #expect(greenTheme.template == .modern)
+
+        let empty = try JSONDecoder().decode(EstimateAppearance.self, from: Data("{}".utf8))
+        #expect(empty == EstimateAppearance())
+        #expect(empty.resolvedTheme(businessDefault: business) == business)
+
+        let unknown = try JSONDecoder().decode(
+            EstimateAppearance.self,
+            from: Data(#"{"accent":"purple","businessName":"Acme","futureKey":[1,2]}"#.utf8)
+        )
+        #expect(unknown.accent == .blue)
+        #expect(unknown.resolvedTheme(businessDefault: business).brandColor == "#285C9B")
+
+        let none: EstimateAppearance? = nil
+        #expect(none.resolvedTheme(businessDefault: business) == business)
+
+        // Older app builds decode `accent` and `businessName` as required keys,
+        // so new writes always include both.
+        struct OldAppBuildAppearance: Decodable {
+            let accent: EstimateAccent
+            let businessName: String
+        }
+        let modern = EstimateAppearance(businessName: "Acme", theme: business)
+        let encoded = try JSONEncoder().encode(modern)
+        let old = try JSONDecoder().decode(OldAppBuildAppearance.self, from: encoded)
+        #expect(old.accent == .blue)
+        #expect(old.businessName == "Acme")
+        let graphite = EstimateAppearance(theme: DocumentTheme(brandColor: "#202124"))
+        let oldGraphite = try JSONDecoder().decode(OldAppBuildAppearance.self, from: JSONEncoder().encode(graphite))
+        #expect(oldGraphite.accent == .black)
+    }
+
+    @Test func brandInkFollowsWCAGContrast() {
+        #expect(abs(DocumentTheme.contrastRatio(between: "#FFFFFF", and: "#000000") - 21) < 0.01)
+        #expect(abs(DocumentTheme.contrastRatio(between: "#FFFFFF", and: "#FFFFFF") - 1) < 0.01)
+        #expect(DocumentTheme(brandColor: "#1D5297").brandInkHex == "#FFFFFF")
+        #expect(DocumentTheme(brandColor: "#202124").brandInkHex == "#FFFFFF")
+        #expect(DocumentTheme(brandColor: "#FFEE00").brandInkHex == "#17171A")
+        #expect(DocumentTheme(brandColor: "#8A8D94").brandInkHex == "#17171A")
+        for preset in DocumentTheme.presets {
+            let theme = DocumentTheme(brandColor: preset.brandColor)
+            #expect(DocumentTheme.contrastRatio(between: theme.brandInkHex, and: theme.brandColor) >= 4.5)
+        }
+    }
+
+    @MainActor @Test func invoiceAppearanceRoundTripsAndStylesThePDF() throws {
+        var invoice = Invoice(
+            invoiceNumber: "INV-10077",
+            title: "Deck repair",
+            description: "",
+            items: [InvoiceLineItem(title: "Boards", quantity: 10, unitPrice: 12, unit: "EA")],
+            discount: 0,
+            taxPercent: 0,
+            status: "Draft",
+            dueDate: "Net 30",
+            clientId: nil,
+            projectId: UUID(),
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            coverTransactionFees: false,
+            termsAndConditions: "",
+            attachments: [],
+            companyName: "Northside Builders"
+        )
+
+        // Invoices saved before appearance existed still decode.
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(invoice)) as? [String: Any])
+        legacyObject.removeValue(forKey: "appearance")
+        let legacyInvoice = try JSONDecoder().decode(Invoice.self, from: JSONSerialization.data(withJSONObject: legacyObject))
+        #expect(legacyInvoice.appearance == nil)
+
+        let theme = DocumentTheme(template: .minimal, brandColor: "#0F6E6E", footerText: "Thank you for choosing Northside")
+        invoice.appearance = DocumentAppearance(businessName: "Northside Builders", theme: theme)
+        let restored = try JSONDecoder().decode(Invoice.self, from: JSONEncoder().encode(invoice))
+        #expect(restored.appearance?.theme == theme)
+
+        var details = BusinessProfileSettings()
+        details.businessName = "Northside Builders"
+        details.phone = "555-0100"
+        let pdf = try #require(PDFDocument(data: OutgoingDocument.invoice(restored).pdfData(client: nil, businessDetails: details)))
+        let text = pdf.string ?? ""
+        #expect(text.contains("Northside Builders"))
+        #expect(text.contains("Thank you for choosing Northside"))
+        #expect(text.contains("555-0100"))
+
+        var hidden = theme
+        hidden.show.footer = false
+        hidden.show.businessContact = false
+        let hiddenPDF = try #require(PDFDocument(data: OutgoingDocument.invoice(restored).pdfData(
+            client: nil, businessDetails: details, theme: hidden
+        )))
+        #expect(hiddenPDF.string?.contains("Thank you for choosing Northside") == false)
+        #expect(hiddenPDF.string?.contains("555-0100") == false)
+
+        // Each template draws differently.
+        func firstPage(_ template: DocumentTemplate) throws -> Data? {
+            var variant = theme
+            variant.template = template
+            let document = try #require(PDFDocument(data: OutgoingDocument.invoice(restored).pdfData(client: nil, theme: variant)))
+            return try #require(document.page(at: 0)).thumbnail(of: CGSize(width: 612, height: 792), for: .mediaBox).pngData()
+        }
+        #expect(try firstPage(.classic) != firstPage(.modern))
+        #expect(try firstPage(.modern) != firstPage(.minimal))
     }
 
     @Test func invoiceAppliesDiscountBeforeTax() {

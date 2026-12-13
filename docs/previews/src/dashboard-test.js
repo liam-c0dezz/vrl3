@@ -5,6 +5,7 @@ const path = require('path');
 const FILE = 'file://' + path.resolve(__dirname, '..', 'easybid-dashboard.html');
 const HOST = 'https://tuykoxmpnmrawrknjikr.supabase.co';
 const out = process.argv[2];
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGNgYPj/n4GBgYGJAQoAAAD//wMAEAEB/2t0eUkAAAAASUVORK5CYII=', 'base64');
 
 const now = new Date();
 const iso = (monthsAgo, day = 5) => new Date(now.getFullYear(), now.getMonth() - monthsAgo, day, 12).toISOString();
@@ -26,8 +27,10 @@ function backend(opts = {}) {
     clients: [{ id: 'c1', name: 'Laura Chen' }],
     ai_consents: [],
     estimate_items: [],
+    business_profiles: [{ organization_id: 'org-1', business_name: 'Northside Builders', phone: '(555) 010-0142', email: 'hello@northside.example', website: '', license_number: 'LIC-000000', document_theme: { brandColor: '#287052', accentColor: '#3FA374' } }],
+    business_logos: [],
   };
-  const log = { estimatorCalls: [], inserts: [], consent: [] };
+  const log = { estimatorCalls: [], inserts: [], consent: [], uploads: [], removed: [], deletes: [], upserts: [] };
   let estimatorReplies = opts.estimatorReplies || [{ status: 409, body: { code: 'request_in_progress', error: 'busy' } }, { status: 200, body: { estimate_id: 'e-new' } }];
   return { db, log, async handle(route) {
     const req = route.request(); const url = new URL(req.url()); const method = req.method();
@@ -51,7 +54,15 @@ function backend(opts = {}) {
       return json(reply.body, reply.status);
     }
     if (url.pathname === '/rest/v1/rpc/set_ai_consent') { const b = JSON.parse(req.postData()); log.consent.push(b); db.ai_consents = [{ is_granted: true, consent_version: b.p_consent_version }]; return json({ user_id: 'user-1', is_granted: true, consent_version: b.p_consent_version }); }
+    if (url.pathname.startsWith('/storage/v1/object/')) {
+      const key = decodeURIComponent(url.pathname.replace('/storage/v1/object/', ''));
+      if (method === 'POST') { log.uploads.push({ key, type: req.headers()['content-type'], auth: req.headers()['authorization'] }); return json({ Key: key, Id: 'obj' }); }
+      if (method === 'DELETE') { log.removed.push(...(JSON.parse(req.postData() || '{}').prefixes || [])); return json([]); }
+      return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PNG });
+    }
     const table = url.pathname.replace('/rest/v1/', '');
+    if (method === 'DELETE') { const id = (url.searchParams.get('id') || '').slice(3); log.deletes.push({ table, id }); db[table] = db[table].filter(r => r.id !== id); return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
+    if (method === 'POST' && url.searchParams.get('on_conflict')) { const b = JSON.parse(req.postData()); log.upserts.push({ table, row: b, onConflict: url.searchParams.get('on_conflict'), prefer: req.headers()['prefer'] }); db[table] = [{ ...(db[table][0] || {}), ...b }]; return route.fulfill({ status: 201, headers: { 'access-control-allow-origin': '*' } }); }
     if (method === 'POST') { const b = JSON.parse(req.postData()); log.inserts.push({ table, row: b, auth: req.headers()['authorization'] }); db[table].unshift({ ...b, created_at: new Date().toISOString() }); return route.fulfill({ status: 201, headers: { 'access-control-allow-origin': '*' } }); }
     let rows = db[table] || [];
     for (const [k, v] of url.searchParams) if (v.startsWith('eq.')) rows = rows.filter(r => String(r[k]) === v.slice(3));
@@ -148,6 +159,70 @@ function backend(opts = {}) {
     check('service errors are explained in plain words', msg.includes('AI estimate limit'), msg);
     check('reloading keeps you signed in', await (async () => { await page.reload(); await page.waitForSelector('#newEstimate', { timeout: 5000 }); return true; })().catch(() => false));
     check('no page errors (desktop)', errors.length === 0, errors.join(' | ') || 'none');
+    await ctx.close();
+  }
+
+  // ---- Run 3: Branding sheet at 375px (logo library, theme controls, live preview, save) ----
+  {
+    const be = backend();
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage(); const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.route(HOST + '/**', r => be.handle(r));
+    await page.goto(FILE);
+    await page.fill('#email', 'pro@example.com'); await page.fill('#password', 'correct-horse'); await page.click('#authBtn');
+    await page.waitForSelector('#branding'); await page.waitForTimeout(600);
+    await page.click('#branding'); await page.waitForSelector('#bStage .paper');
+    const doc = () => page.$eval('#bStage .doc:last-child', el => ({ cls: el.className, brand: el.style.getPropertyValue('--doc-brand'), font: el.dataset.font, density: el.dataset.density, logoH: el.style.getPropertyValue('--doc-logo-h'), html: el.innerHTML }));
+    let d = await doc();
+    check('branding opens with the saved business theme', d.brand === '#287052' && d.cls.includes('doc--classic') && d.html.includes('Northside Builders'), JSON.stringify({ cls: d.cls, brand: d.brand }));
+    await page.click('#bBrand [aria-label="Plum"]'); d = await doc();
+    check('preset swatch changes the preview color', d.brand === '#5B3A8E', d.brand);
+    await page.click('[data-tpl="modern"]'); await page.waitForTimeout(400); d = await doc();
+    check('layout switch cross-fades to one modern preview', d.cls.includes('doc--modern') && (await page.$$('#bStage .doc')).length === 1, d.cls);
+    await page.click('[data-font="serif"]'); await page.click('[data-dens="compact"]'); await page.click('[data-size="large"]'); d = await doc();
+    check('font, spacing and logo size apply', d.font === 'serif' && d.density === 'compact' && d.logoH === '72px', JSON.stringify({ font: d.font, density: d.density, logoH: d.logoH }));
+    await page.uncheck('[data-show="notes"]'); await page.fill('#bFooter', 'Licensed and insured.'); d = await doc();
+    check('show toggles and footer update the preview', !d.html.includes('>Notes<') && d.html.includes('Licensed and insured.'));
+    await page.click('[data-kind="estimate"]'); await page.waitForTimeout(400); d = await doc();
+    check('preview switches to the estimate', d.html.includes('EST-2031'));
+    await page.setInputFiles('#bFile', { name: 'my-logo.png', mimeType: 'image/png', buffer: PNG }); await page.waitForTimeout(500);
+    const up = be.log.uploads[0], row = be.log.inserts.find(i => i.table === 'business_logos')?.row;
+    check('logo uploads to business-assets/<org>/logos/<uuid>.png', !!up && /^business-assets\/org-1\/logos\/[0-9a-f-]{36}\.png$/.test(up.key) && up.auth === 'Bearer ' + TOKEN, up?.key);
+    check('logo row saved with the same path and type', row && 'business-assets/' + row.storage_path === up.key && row.mime_type === 'image/png' && row.organization_id === 'org-1' && row.width === 2, JSON.stringify(row));
+    d = await doc();
+    check('uploaded logo is selected and shown', d.html.includes('d-logo') && (await page.getAttribute(`[data-logo="${row?.id}"]`, 'aria-pressed')) === 'true');
+    if (out) await page.screenshot({ path: out + '/dash-branding.png' });
+    const sw = await page.evaluate(() => [document.documentElement.scrollWidth, document.getElementById('sheet').scrollWidth, window.innerWidth]);
+    check('branding sheet fits 375px with no horizontal scroll', sw[0] <= sw[2] && sw[1] <= sw[2], sw.join(' / '));
+    await page.click('#bSave'); await page.waitForTimeout(400);
+    const saved = be.log.upserts[0];
+    check('saves business_profiles.document_theme (upsert by organization)', saved && saved.table === 'business_profiles' && saved.onConflict === 'organization_id' && saved.row.organization_id === 'org-1'
+      && saved.row.document_theme.template === 'modern' && saved.row.document_theme.brandColor === '#5B3A8E' && saved.row.document_theme.logoId === row?.id && saved.row.document_theme.show.notes === false && saved.row.document_theme.version === 1, JSON.stringify(saved?.row).slice(0, 200));
+    page.once('dialog', dlg => dlg.accept());
+    await page.click(`[data-del="${row?.id}"]`); await page.waitForTimeout(400);
+    check('deleting a logo removes the row and the file', be.log.deletes.some(x => x.table === 'business_logos' && x.id === row?.id) && be.log.removed.includes(row?.storage_path), JSON.stringify({ deletes: be.log.deletes, removed: be.log.removed }));
+    d = await doc(); check('deleted logo leaves the preview', !d.html.includes('d-logo'));
+    await page.click('#sheetX'); await page.click('[data-estimate="e1"]'); await page.waitForSelector('.est-doc');
+    const est = await page.$eval('#sheetBody', el => el.style.getPropertyValue('--doc-brand') + ' ' + el.className);
+    check('estimate detail uses the saved brand', est.includes('#5B3A8E') && est.includes('doc--modern'), est);
+    check('no page errors (branding)', errors.length === 0, errors.join(' | ') || 'none');
+    await ctx.close();
+  }
+  // ---- Run 4: reduced motion keeps the preview still ----
+  {
+    const be = backend();
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await page.route(HOST + '/**', r => be.handle(r));
+    await page.goto(FILE);
+    await page.fill('#email', 'pro@example.com'); await page.fill('#password', 'correct-horse'); await page.click('#authBtn');
+    await page.waitForSelector('#branding'); await page.waitForTimeout(400);
+    await page.click('#branding'); await page.waitForSelector('#bStage .paper');
+    await page.click('[data-tpl="minimal"]');
+    const m = await page.evaluate(() => ({ anim: getComputedStyle(document.querySelector('#bStage .doc:last-child .paper')).animationName, sw: getComputedStyle(document.querySelector('#bBrand .sw')).transitionProperty, doc: getComputedStyle(document.querySelector('#bStage .doc')).transitionDuration }));
+    check('reduced motion: layout switch only fades, swatches do not animate', m.anim === 'docFade' && (m.sw === 'none' || m.sw === 'all') && m.doc === '0s', JSON.stringify(m));
     await ctx.close();
   }
 
