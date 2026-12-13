@@ -125,15 +125,22 @@ struct EstimateAppearance: Codable, Equatable {
         if let rawAccent = (try? container.decodeIfPresent(String.self, forKey: .accent)) ?? nil {
             accent = EstimateAccent(rawValue: rawAccent.lowercased()) ?? .blue
         }
-        businessName = String(((try? container.decodeIfPresent(String.self, forKey: .businessName)) ?? nil)?.prefix(120) ?? "")
-        theme = (try? container.decodeIfPresent(DocumentTheme.self, forKey: .theme)) ?? nil
+        businessName = DocumentTheme.truncated(
+            ((try? container.decodeIfPresent(String.self, forKey: .businessName)) ?? nil) ?? "",
+            toCharacters: 120
+        )
+        // Like the web resolver, a `theme` that is not a JSON object counts as
+        // absent; a real object is normalized field by field.
+        if (try? container.nestedContainer(keyedBy: CodingKeys.self, forKey: .theme)) != nil {
+            theme = try? container.decode(DocumentTheme.self, forKey: .theme)
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         // Older app versions decode `accent` and `businessName` as required keys.
         try container.encode(accent ?? closestLegacyAccent, forKey: .accent)
-        try container.encode(String(businessName.prefix(120)), forKey: .businessName)
+        try container.encode(DocumentTheme.truncated(businessName, toCharacters: 120), forKey: .businessName)
         try container.encodeIfPresent(theme?.normalized, forKey: .theme)
     }
 

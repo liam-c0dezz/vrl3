@@ -376,8 +376,9 @@ struct Construction_EstimateTests {
 
         // A frozen DocumentTheme overrides the legacy accent and survives a round trip.
         var themed = estimate
+        let forestPreset = try #require(DocumentTheme.presets.first { $0.id == "forest" })
         var forest = DocumentTheme(template: .modern, footerText: "Licensed and insured")
-        forest.apply(try #require(DocumentTheme.presets.first { $0.id == "forest" }))
+        forest.apply(forestPreset)
         themed.appearance = EstimateAppearance(businessName: "Northside Builders", theme: forest)
         let themedRestored = try JSONDecoder().decode(Estimate.self, from: JSONEncoder().encode(themed))
         #expect(themedRestored.appearance?.theme == forest)
@@ -422,13 +423,19 @@ struct Construction_EstimateTests {
         #expect(theme.show.logo == true)
         #expect(theme.footerText.count == DocumentTheme.footerTextLimit)
 
-        // A theme that is not even an object normalizes instead of failing the document.
+        // A theme that is not an object counts as absent instead of failing the document.
         let appearance = try JSONDecoder().decode(
             EstimateAppearance.self,
             from: Data(#"{"businessName": "X", "theme": "classic"}"#.utf8)
         )
         #expect(appearance.businessName == "X")
-        #expect(appearance.theme == DocumentTheme())
+        #expect(appearance.theme == nil)
+        let partial = try JSONDecoder().decode(
+            EstimateAppearance.self,
+            from: Data(#"{"theme": {"template": "modern", "brandColor": 12}}"#.utf8)
+        )
+        #expect(partial.theme?.template == .modern)
+        #expect(partial.theme?.brandColor == DocumentTheme.defaultBrandColor)
     }
 
     @MainActor @Test func documentThemeNormalizesAndRoundTrips() throws {

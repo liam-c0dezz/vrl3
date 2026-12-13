@@ -84,12 +84,11 @@ struct BrandingStudioView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 11))
                             .overlay(RoundedRectangle(cornerRadius: 11).stroke(AppGray.border.opacity(0.75)))
                             .onChange(of: draft.footerText) { _, text in
-                                if text.count > DocumentTheme.footerTextLimit {
-                                    draft.footerText = String(text.prefix(DocumentTheme.footerTextLimit))
-                                }
+                                let limited = DocumentTheme.normalizedFooter(text)
+                                if limited != text { draft.footerText = limited }
                             }
                             .accessibilityLabel(L("Footer text"))
-                        Text(L("%@ of %@ characters", "\(draft.footerText.count)", "\(DocumentTheme.footerTextLimit)"))
+                        Text(L("%@ of %@ characters", "\(draft.footerText.unicodeScalars.count)", "\(DocumentTheme.footerTextLimit)"))
                             .font(.system(size: 12))
                             .foregroundStyle(AppGray.secondary)
                             .frame(maxWidth: .infinity, alignment: .trailing)

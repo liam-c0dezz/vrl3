@@ -348,7 +348,16 @@ nonisolated struct DocumentTheme: Codable, Equatable, Hashable, Sendable {
     }
 
     static func normalizedFooter(_ value: String) -> String {
-        value.count > footerTextLimit ? String(value.prefix(footerTextLimit)) : value
+        truncated(value, toCharacters: footerTextLimit)
+    }
+
+    /// Truncates to `limit` Unicode scalars, which is how Postgres
+    /// `char_length` and the web (`Array.from`) count characters.
+    static func truncated(_ value: String, toCharacters limit: Int) -> String {
+        guard value.unicodeScalars.count > limit else { return value }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: value.unicodeScalars.prefix(limit))
+        return String(scalars)
     }
 
     static func hex(from color: UIColor) -> String {
