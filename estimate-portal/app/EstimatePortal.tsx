@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
+import {
+  legacyAccents,
+  normalizeTheme,
+  themeToCssVars,
+  type DocumentAppearance,
+  type DocumentTheme,
+} from "./documentTheme";
 
 const SUPABASE_URL = "https://tuykoxmpnmrawrknjikr.supabase.co";
 const SUPABASE_KEY = "sb_publishable_mYhHJdb0mfCTvUWdGAWrpg_jmbY9GV-";
@@ -32,7 +39,9 @@ export type PortalEstimate = {
     markup_amount: number;
     contingency_amount?: number;
     total: number;
-    appearance?: { accent?: string; businessName?: string };
+    appearance?: DocumentAppearance;
+    /** Resolved DocumentTheme, frozen in the snapshot (absent on links made before branding). */
+    theme?: Partial<DocumentTheme> | null;
     work_plan?: WorkPlanSection[];
     notes?: string;
     exclusions: string[];
@@ -50,7 +59,12 @@ export type PortalEstimate = {
   };
   business: {
     name: string;
+    phone?: string;
+    email?: string;
+    website?: string;
+    license_number?: string;
   };
+  logo?: { available: boolean };
   media?: EstimateMedia[];
   share: {
     status: string;
@@ -122,9 +136,59 @@ function PortalMedia({ token, media }: { token: string; media: EstimateMedia }) 
   );
 }
 
-const accents: Record<string, string> = {
-  blue: "#285C9B", black: "#202124", gray: "#60646C", green: "#287052",
-};
+/** The theme the snapshot froze; older links fall back to their legacy accent (default blue). */
+export function portalTheme(estimate: PortalEstimate): DocumentTheme {
+  if (estimate.estimate.theme) return normalizeTheme(estimate.estimate.theme);
+  const appearance = estimate.estimate.appearance;
+  if (appearance?.theme) return normalizeTheme(appearance.theme);
+  const color = legacyAccents[appearance?.accent ?? "blue"] ?? legacyAccents.blue;
+  return { ...normalizeTheme({}), brandColor: color, accentColor: color };
+}
+
+export function themeStyle(theme: DocumentTheme): CSSProperties {
+  return themeToCssVars(theme) as CSSProperties;
+}
+
+function PortalLogo({ token, name }: { token: string; name: string }) {
+  const [source, setSource] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!SHARE_TOKEN_PATTERN.test(token)) return;
+    const controller = new AbortController();
+    let objectURL = "";
+
+    fetch(`${SUPABASE_URL}/functions/v1/estimate-media`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, asset: "logo" }),
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Logo unavailable");
+        objectURL = URL.createObjectURL(await response.blob());
+        setSource(objectURL);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [token]);
+
+  return (
+    <span className="doc-logo" data-loaded={source ? "true" : "false"}>
+      {source && (
+        // The URL is a local blob created from the token-checked POST response.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={source} alt={name ? `${name} logo` : "Business logo"} />
+      )}
+    </span>
+  );
+}
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -171,9 +235,33 @@ function readShareToken(): string {
 export function EstimateDocumentContent({ estimate, token }: { estimate: PortalEstimate; token: string }) {
   const savedName = estimate.estimate.appearance?.businessName;
   const businessName = typeof savedName === "string" ? savedName.trim() : estimate.business.name;
-  return <>
+  const theme = portalTheme(estimate);
+  const showLogo = Boolean(estimate.logo?.available) && theme.show.logo;
+  const contact = theme.show.businessContact
+    ? [
+        estimate.business.phone,
+        estimate.business.email,
+        estimate.business.website,
+        estimate.business.license_number ? `Lic. ${estimate.business.license_number}` : "",
+      ].map((value) => value?.trim() ?? "").filter(Boolean)
+    : [];
+  const footerText = theme.show.footer ? theme.footerText.trim() : "";
+  return <div
+          className={`doc doc--${theme.template}`}
+          data-density={theme.density}
+          data-font={theme.font}
+          style={themeStyle(theme)}
+        >
           <header className="estimate-head">
-            {businessName && <p className="business-name">{businessName}</p>}
+            {(showLogo || businessName || contact.length > 0) && (
+              <div className="doc-brand-row">
+                {showLogo && <PortalLogo token={token} name={businessName} />}
+                <div className="doc-brand-text">
+                  {businessName && <p className="business-name">{businessName}</p>}
+                  {contact.length > 0 && <p className="business-contact">{contact.join(" · ")}</p>}
+                </div>
+              </div>
+            )}
             <p className="eyebrow">Estimate</p>
             <h1>{estimate.estimate.title}</h1>
             <p className="estimate-number">{estimate.estimate.number}</p>
@@ -224,14 +312,14 @@ export function EstimateDocumentContent({ estimate, token }: { estimate: PortalE
               </section>
             )}
 
-            {estimate.estimate.notes?.trim() && (
+            {theme.show.notes && estimate.estimate.notes?.trim() && (
               <section className="proposal-section" aria-labelledby="estimate-notes-heading">
                 <h2 className="section-title" id="estimate-notes-heading">Notes</h2>
                 <div className="notes-card">{estimate.estimate.notes}</div>
               </section>
             )}
 
-            {estimate.estimate.payment_terms && (
+            {theme.show.paymentTerms && estimate.estimate.payment_terms && (
               <section className="terms">
                 {estimate.estimate.payment_terms && (
                   <div>
@@ -242,8 +330,10 @@ export function EstimateDocumentContent({ estimate, token }: { estimate: PortalE
 
               </section>
             )}
+
+            {footerText && <footer className="doc-footer">{footerText}</footer>}
           </div>
-  </>;
+  </div>;
 }
 
 export function EstimatePortal() {
@@ -403,11 +493,10 @@ export function EstimatePortal() {
     </div>
   );
 
-  const appearance = estimate.estimate.appearance;
-  const accent = accents[appearance?.accent ?? "blue"] ?? accents.blue;
+  const theme = portalTheme(estimate);
 
   return (
-    <main className="portal" style={{ "--blue": accent, "--blue-light": accent } as CSSProperties}>
+    <main className={`portal doc--${theme.template}`} style={themeStyle(theme)}>
       <div className="shell">
         <div className="top-actions">{actions}</div>
         <article className="estimate-card">

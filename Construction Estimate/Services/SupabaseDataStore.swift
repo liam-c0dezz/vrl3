@@ -665,6 +665,15 @@ private struct InvoiceRow: Decodable {
     let payment_methods: [InvoicePaymentMethod]?
     let disclaimer: String?
     let attachments: [String]?
+    /// Absent before the document-branding migration; decodes tolerantly.
+    let appearance: DocumentAppearance?
+}
+
+/// Written separately from the other invoice columns, and only when the user
+/// styled the invoice, so invoice saves keep working against a database that
+/// has not received the `invoices.appearance` column yet.
+private struct InvoiceAppearancePatch: Encodable {
+    let appearance: DocumentAppearance
 }
 
 private struct InvoiceRenderPatch: Encodable {
@@ -817,7 +826,8 @@ enum InvoiceRepository {
                 dueAt: row.due_at.flatMap(invoiceDate),
                 companyName: row.company_name ?? "",
                 paymentMethods: row.payment_methods ?? [],
-                disclaimer: row.disclaimer ?? "This invoice is an estimate and the final amount may vary based on actual work completed. All prices are subject to change. Payment is due upon receipt unless otherwise agreed."
+                disclaimer: row.disclaimer ?? "This invoice is an estimate and the final amount may vary based on actual work completed. All prices are subject to change. Payment is due upon receipt unless otherwise agreed.",
+                appearance: row.appearance
             )
         }
     }
@@ -870,6 +880,14 @@ enum InvoiceRepository {
             .update(InvoiceExtendedPayload(invoice: invoice))
             .eq("id", value: invoice.id.uuidString)
             .execute()
+
+        if let appearance = invoice.appearance {
+            try await supabase
+                .from("invoices")
+                .update(InvoiceAppearancePatch(appearance: appearance))
+                .eq("id", value: invoice.id.uuidString)
+                .execute()
+        }
 
         try await supabase
             .from("invoices")

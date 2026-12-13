@@ -62,7 +62,8 @@ enum OutgoingDocument {
         renderImages: ProjectRenderImages? = nil,
         estimateMedia: [EstimateMediaAsset] = [],
         businessLogo: UIImage? = nil,
-        businessDetails: BusinessProfileSettings? = nil
+        businessDetails: BusinessProfileSettings? = nil,
+        theme: DocumentTheme? = nil
     ) -> Data {
         DocumentPDFRenderer.render(
             document: self,
@@ -70,8 +71,38 @@ enum OutgoingDocument {
             renderImages: renderImages,
             estimateMedia: estimateMedia,
             businessLogo: businessLogo,
-            businessDetails: businessDetails
+            businessDetails: businessDetails,
+            theme: theme
         )
+    }
+
+    /// The theme this document renders with: its own frozen theme, else the
+    /// workspace default (tinted by a legacy accent when one was saved).
+    var resolvedTheme: DocumentTheme {
+        let businessDefault = BrandingStore.shared.defaultTheme
+        switch self {
+        case .estimate(let estimate): return estimate.appearance.resolvedTheme(businessDefault: businessDefault)
+        case .invoice(let invoice): return invoice.appearance.resolvedTheme(businessDefault: businessDefault)
+        }
+    }
+
+    var appearance: DocumentAppearance? {
+        switch self {
+        case .estimate(let estimate): return estimate.appearance
+        case .invoice(let invoice): return invoice.appearance
+        }
+    }
+
+    /// The same document carrying a new appearance.
+    func withAppearance(_ appearance: DocumentAppearance?) -> OutgoingDocument {
+        switch self {
+        case .estimate(var estimate):
+            estimate.appearance = appearance
+            return .estimate(estimate)
+        case .invoice(var invoice):
+            invoice.appearance = appearance
+            return .invoice(invoice)
+        }
     }
 }
 
@@ -85,11 +116,16 @@ struct DocumentSendSheet: View {
     var businessDetails: BusinessProfileSettings? = nil
     let onSent: () -> Void
     var onEstimateSent: ((Estimate) -> Void)? = nil
+    /// Called with the styled invoice once it was sent, so the caller can
+    /// keep its appearance.
+    var onInvoiceSent: ((Invoice) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var activeChannel: SendChannel?
     @State private var unavailableMessage: String?
-    @State private var appearance = EstimateAppearance()
+    @State private var appearance = DocumentAppearance()
+    @State private var showingStylePicker = false
+    @State private var branding = BrandingStore.shared
     @State private var preparedPortalURL: URL?
     @State private var isPreparing = false
     @State private var didLoadAppearance = false
@@ -101,11 +137,12 @@ struct DocumentSendSheet: View {
     private var previewMedia: [EstimateMediaAsset] { estimateMedia.isEmpty ? loadedMedia : estimateMedia }
 
     private var styledDocument: OutgoingDocument {
-        if case .estimate(var estimate) = document {
-            estimate.appearance = appearance
-            return .estimate(estimate)
-        }
-        return document
+        document.withAppearance(appearance)
+    }
+
+    private var previewKind: DocumentPreviewKind {
+        if case .invoice = document { return .invoice }
+        return .estimate
     }
 
     private func refreshPreview() {
@@ -115,39 +152,27 @@ struct DocumentSendSheet: View {
         )
     }
 
-    private let brandBlue = AppBrand.accent
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                if case .estimate = document {
-                    VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if case .estimate = document {
                         TextField(L("Business name"), text: $appearance.businessName)
                             .textFieldStyle(.roundedBorder)
                             .onChange(of: appearance.businessName) { _, name in
                                 if name.count > 120 { appearance.businessName = String(name.prefix(120)) }
                             }
-                        HStack(spacing: 18) {
-                            ForEach(EstimateAccent.allCases) { accent in
-                                Button { appearance.accent = accent } label: {
-                                    Circle().fill(Color(accent.uiColor)).frame(width: 30, height: 30)
-                                        .overlay {
-                                            if appearance.accent == accent {
-                                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundColor(.white)
-                                            }
-                                        }
-                                }
-                                .accessibilityLabel(accent.rawValue.capitalized)
-                                .accessibilityAddTraits(appearance.accent == accent ? .isSelected : [])
-                            }
-                            Spacer()
-                        }
-                        Text(L("Your PDF and client portal use this style."))
-                            .font(.caption).foregroundColor(.secondary)
                     }
-                    .padding(.horizontal, 4)
-                    .disabled(awaitingConfirmation)
+                    DocumentStyleRow(theme: appearance.resolvedTheme(businessDefault: branding.defaultTheme)) {
+                        showingStylePicker = true
+                    }
+                    Text(previewKind == .estimate
+                        ? L("Your PDF and client portal use this style.")
+                        : L("Your PDF uses this style."))
+                        .font(.caption).foregroundColor(.secondary)
                 }
+                .padding(.horizontal, 4)
+                .disabled(awaitingConfirmation)
                 PDFDocumentView(data: previewData)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frame(minHeight: 180)
@@ -203,11 +228,19 @@ struct DocumentSendSheet: View {
         }
         .task {
             guard !didLoadAppearance else { return }
-            if case .estimate(let estimate) = document {
-                appearance = estimate.appearance ?? EstimateAppearance(
-                    businessName: BusinessSettingsStore.shared.profile.businessName
-                )
+            await branding.refreshIfNeeded()
+            var initial = document.appearance ?? DocumentAppearance(
+                businessName: BusinessSettingsStore.shared.profile.businessName
+            )
+            if case .invoice(let invoice) = document, document.appearance == nil {
+                initial.businessName = invoice.companyName
             }
+            // Freeze the theme this document renders with, so what is sent
+            // keeps its look even if the business default changes later.
+            if initial.theme == nil {
+                initial.theme = document.resolvedTheme
+            }
+            appearance = initial
             didLoadAppearance = true
             refreshPreview()
             if case .estimate(let estimate) = document,
@@ -232,6 +265,10 @@ struct DocumentSendSheet: View {
             }
         }
         .onChange(of: appearance) { _, _ in refreshPreview() }
+        .sheet(isPresented: $showingStylePicker) {
+            DocumentThemePickerSheet(appearance: $appearance, kind: previewKind)
+                .presentationDetents([.large])
+        }
         .interactiveDismissDisabled(isPreparing)
         .sheet(item: $activeChannel) { channel in
             let payload = ComposerPayload(
@@ -357,6 +394,7 @@ struct DocumentSendSheet: View {
                     try await EstimatePortalService.confirmSent(reviewURL: url)
                 }
                 if case .estimate(let estimate) = styledDocument { onEstimateSent?(estimate) }
+                if case .invoice(let invoice) = styledDocument { onInvoiceSent?(invoice) }
                 switch document {
                 case .estimate(let estimate):
                     RetentionCenter.shared.record(.estimateSent(amount: estimate.total))
@@ -591,15 +629,23 @@ private enum DocumentPDFRenderer {
         renderImages: ProjectRenderImages?,
         estimateMedia: [EstimateMediaAsset],
         businessLogo: UIImage?,
-        businessDetails: BusinessProfileSettings?
+        businessDetails: BusinessProfileSettings?,
+        theme: DocumentTheme?
     ) -> Data {
+        let resolvedTheme = theme?.normalized ?? document.resolvedTheme
+        // The selected library logo (sized and toggled by the theme); the
+        // caller's logo is only a fallback while the library image loads.
+        let logo = BrandingStore.shared.logoImage(for: resolvedTheme, fallback: businessLogo)
+        let settings = BusinessSettingsStore.shared
+        let details = businessDetails ?? (settings.hasLoaded ? settings.profile : nil)
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
         return renderer.pdfData { context in
             var writer = PDFWriter(
                 context: context,
                 client: client,
-                businessLogo: businessLogo,
-                businessDetails: businessDetails
+                businessLogo: logo,
+                businessDetails: details,
+                theme: resolvedTheme
             )
             switch document {
             case .estimate(let estimate):
@@ -615,6 +661,7 @@ private enum DocumentPDFRenderer {
         let client: Client?
         let businessLogo: UIImage?
         let businessDetails: BusinessProfileSettings?
+        let theme: DocumentTheme
         var y: CGFloat = margin
         var invoiceRowIndex = 0
         var estimateAppearance: EstimateAppearance?
@@ -625,16 +672,18 @@ private enum DocumentPDFRenderer {
             drawEstimateFinalTotal(estimate.total)
             drawEstimatePlan(estimate.workPlan ?? [])
             drawEstimateMedia(media)
-            if let notes = estimate.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            if theme.show.notes,
+               let notes = estimate.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                 drawEstimateTextCard(title: L("NOTES"), body: notes)
             }
-            if let terms = estimate.paymentTerms, !terms.isEmpty {
+            if theme.show.paymentTerms, let terms = estimate.paymentTerms, !terms.isEmpty {
                 drawEstimateTextCard(title: L("PAYMENT TERMS"), body: terms)
             }
         }
 
         mutating func drawInvoice(_ invoice: Invoice, renderImages: ProjectRenderImages?) {
             beginInvoicePage(invoice)
+            drawInvoiceBrandHeader()
             drawInvoiceSummary(invoice)
             drawInvoiceTableHeader()
             for item in invoice.items {
@@ -649,7 +698,7 @@ private enum DocumentPDFRenderer {
         }
 
         mutating func beginInvoicePage(_ invoice: Invoice, continuation: Bool = false) {
-            context.beginPage()
+            startPage()
             y = 0
             if continuation {
                 y = 42
@@ -684,9 +733,8 @@ private enum DocumentPDFRenderer {
 
             let metaX: CGFloat = 310
             let metaWidth: CGFloat = 260
-            context.cgContext.setFillColor(invoiceBlue.cgColor)
-            context.cgContext.fill(CGRect(x: metaX, y: top, width: metaWidth, height: 31))
-            draw(L("INVOICE #%@", "\(invoice.invoiceNumber)"), in: CGRect(x: metaX + 10, y: top + 9, width: metaWidth - 20, height: 15), size: 8.5, weight: .bold, color: .white)
+            let metaInk = drawBand(CGRect(x: metaX, y: top, width: metaWidth, height: 31), strong: true)
+            draw(L("INVOICE #%@", "\(invoice.invoiceNumber)"), in: CGRect(x: metaX + 10, y: top + 9, width: metaWidth - 20, height: 15), size: 8.5, weight: .bold, color: metaInk)
             draw(L("Issued"), in: CGRect(x: metaX + 10, y: top + 44, width: 70, height: 16), size: 8.5, color: .secondaryLabel)
             draw(formattedDate(invoice.createdAt), in: CGRect(x: metaX + 105, y: top + 44, width: 145, height: 16), size: 8.5, alignment: .right)
             drawThinRule(from: CGPoint(x: metaX, y: top + 67), to: CGPoint(x: metaX + metaWidth, y: top + 67))
@@ -698,8 +746,8 @@ private enum DocumentPDFRenderer {
         }
 
         mutating func drawInvoiceNotesAndPayment(_ invoice: Invoice) {
-            let hasNotes = !InvoiceRichText.isEmpty(invoice.description)
-            let hasPayment = !invoice.paymentMethods.isEmpty
+            let hasNotes = theme.show.notes && !InvoiceRichText.isEmpty(invoice.description)
+            let hasPayment = theme.show.paymentTerms && !invoice.paymentMethods.isEmpty
             guard hasNotes || hasPayment else { return }
 
             let gap: CGFloat = 12
@@ -729,8 +777,7 @@ private enum DocumentPDFRenderer {
 
             if let notesSource {
                 let box = CGRect(x: margin, y: boxY, width: boxWidth, height: boxHeight)
-                context.cgContext.setFillColor(UIColor(white: 0.97, alpha: 1).cgColor)
-                context.cgContext.fill(box)
+                fillCard(box, base: UIColor(white: 0.97, alpha: 1))
                 draw(L("NOTES"), in: CGRect(x: box.minX + 10, y: box.minY + 9, width: 120, height: 16), size: 9.5, weight: .bold, color: .secondaryLabel)
                 notesSource.draw(
                     with: CGRect(x: box.minX + 10, y: box.minY + 26, width: box.width - 20, height: box.height - 30),
@@ -742,8 +789,7 @@ private enum DocumentPDFRenderer {
             if hasPayment {
                 let boxX = hasNotes ? margin + boxWidth + gap : margin
                 let box = CGRect(x: boxX, y: boxY, width: boxWidth, height: boxHeight)
-                context.cgContext.setFillColor(UIColor(white: 0.97, alpha: 1).cgColor)
-                context.cgContext.fill(box)
+                fillCard(box, base: UIColor(white: 0.97, alpha: 1))
                 let body = invoice.paymentMethods.map { method in
                     method.details.isEmpty ? method.name : "\(method.name)  |  \(method.details)"
                 }.joined(separator: "\n")
@@ -751,7 +797,7 @@ private enum DocumentPDFRenderer {
                 draw(body, in: CGRect(x: box.minX + 10, y: box.minY + 26, width: box.width - 20, height: box.height - 30), size: 9.2, color: .secondaryLabel)
             }
 
-            y = boxY + boxHeight + 10
+            y = boxY + boxHeight + 10 * theme.spacing
         }
 
         mutating func drawInvoiceDescription(_ invoice: Invoice) {
@@ -806,8 +852,7 @@ private enum DocumentPDFRenderer {
             guard !invoice.disclaimer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             ensureInvoiceSpace(82, invoice: invoice)
             let box = CGRect(x: margin, y: y, width: pageRect.width - margin * 2, height: 72)
-            context.cgContext.setFillColor(UIColor(white: 0.97, alpha: 1).cgColor)
-            context.cgContext.fill(box)
+            fillCard(box, base: UIColor(white: 0.97, alpha: 1))
             draw(L("DISCLAIMER"), in: CGRect(x: box.minX + 10, y: box.minY + 9, width: 140, height: 16), size: 9.5, weight: .bold, color: .secondaryLabel)
             draw(invoice.disclaimer, in: CGRect(x: box.minX + 10, y: box.minY + 27, width: box.width - 20, height: 38), size: 9.5, color: .secondaryLabel)
             y = box.maxY + 10
@@ -830,12 +875,11 @@ private enum DocumentPDFRenderer {
 
         mutating func drawInvoiceTableHeader() {
             let rect = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: 31)
-            context.cgContext.setFillColor(invoiceBlue.cgColor)
-            context.cgContext.fill(rect)
-            draw(L("DESCRIPTION"), in: CGRect(x: margin + 10, y: y + 9, width: 250, height: 15), size: 8.5, weight: .bold, color: .white)
-            draw(L("QTY"), in: CGRect(x: 315, y: y + 9, width: 44, height: 15), size: 8.5, weight: .bold, color: .white, alignment: .right)
-            draw(L("UNIT PRICE"), in: CGRect(x: 365, y: y + 9, width: 82, height: 15), size: 8.5, weight: .bold, color: .white, alignment: .right)
-            draw(L("TOTAL"), in: CGRect(x: 452, y: y + 9, width: 105, height: 15), size: 8.5, weight: .bold, color: .white, alignment: .right)
+            let ink = drawBand(rect, strong: false)
+            draw(L("DESCRIPTION"), in: CGRect(x: margin + 10, y: y + 9, width: 250, height: 15), size: 8.5, weight: .bold, color: ink)
+            draw(L("QTY"), in: CGRect(x: 315, y: y + 9, width: 44, height: 15), size: 8.5, weight: .bold, color: ink, alignment: .right)
+            draw(L("UNIT PRICE"), in: CGRect(x: 365, y: y + 9, width: 82, height: 15), size: 8.5, weight: .bold, color: ink, alignment: .right)
+            draw(L("TOTAL"), in: CGRect(x: 452, y: y + 9, width: 105, height: 15), size: 8.5, weight: .bold, color: ink, alignment: .right)
             y = rect.maxY + 3
         }
 
@@ -843,17 +887,18 @@ private enum DocumentPDFRenderer {
             let titleHeight = max(17, ceil((item.title as NSString).boundingRect(
                 with: CGSize(width: 245, height: 40),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .semibold)],
+                attributes: [.font: theme.uiFont(size: 10.5, weight: .semibold)],
                 context: nil
             ).height))
-            let rowHeight = max(42, titleHeight + 22)
+            let rowHeight = max(42 * theme.spacing, titleHeight + 22)
             if y + rowHeight > pageRect.height - margin {
                 beginInvoicePage(invoice, continuation: true)
                 drawInvoiceTableHeader()
             }
 
-            if invoiceRowIndex.isMultiple(of: 2) == false {
-                context.cgContext.setFillColor(UIColor(white: 0.965, alpha: 1).cgColor)
+            if invoiceRowIndex.isMultiple(of: 2) == false, theme.template != .minimal {
+                let zebra = theme.template == .modern ? theme.brandTintUIColor : UIColor(white: 0.965, alpha: 1)
+                context.cgContext.setFillColor(zebra.cgColor)
                 context.cgContext.fill(CGRect(x: margin, y: y, width: pageRect.width - margin * 2, height: rowHeight))
             }
 
@@ -893,7 +938,7 @@ private enum DocumentPDFRenderer {
             context.cgContext.strokePath()
             rowY += 13
             drawInvoiceAmountRow(L("TOTAL"), value: invoice.formattedTotal, y: rowY, bold: true)
-            y = rowY + 24
+            y = rowY + (theme.template == .modern ? 30 : 24)
         }
 
         mutating func drawInvoiceTerms(_ terms: String, invoice: Invoice) {
@@ -912,22 +957,128 @@ private enum DocumentPDFRenderer {
 
         func drawInvoiceAmountRow(_ label: String, value: String, y: CGFloat, bold: Bool = false) {
             draw(label, in: CGRect(x: 340, y: y, width: 100, height: 18), size: bold ? 12 : 10, weight: bold ? .bold : .regular, color: bold ? .label : .secondaryLabel)
-            draw(value, in: CGRect(x: 444, y: y, width: 108, height: 18), size: bold ? 13 : 10, weight: bold ? .bold : .semibold, alignment: .right)
+            let totalSize: CGFloat = theme.template == .modern ? 16 : 13
+            draw(value, in: CGRect(x: 444, y: bold && theme.template == .modern ? y - 3 : y, width: 108, height: bold ? 24 : 18), size: bold ? totalSize : 10, weight: bold ? .bold : .semibold, color: bold && theme.template == .modern ? brand : .label, alignment: .right)
         }
 
         func drawLabel(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat) {
-            draw(text, in: CGRect(x: x, y: y, width: width, height: 15), size: 8.5, weight: .bold, color: invoiceBlue)
+            draw(text, in: CGRect(x: x, y: y, width: width, height: 15), size: 8.5, weight: .bold, color: brand)
         }
 
-        var invoiceBlue: UIColor {
-            if let estimateAppearance { return estimateAppearance.accent.uiColor }
-            return UIColor(AppBrand.accent)
+        /// Brand color from the resolved document theme.
+        var brand: UIColor { theme.brandUIColor }
+        var accent: UIColor { theme.accentUIColor }
+
+        /// Neutral fill for classic cards; modern tints them with the brand,
+        /// minimal outlines them with a hairline.
+        func fillCard(_ rect: CGRect, base: UIColor = UIColor(white: 0.965, alpha: 1)) {
+            switch theme.template {
+            case .classic:
+                fillRoundedRect(rect, color: base, radius: theme.radius)
+            case .modern:
+                fillRoundedRect(rect, color: theme.brandTintUIColor, radius: theme.radius)
+            case .minimal:
+                UIColor.systemGray4.setStroke()
+                let path = UIBezierPath(rect: rect.insetBy(dx: 0.3, dy: 0.3))
+                path.lineWidth = 0.6
+                path.stroke()
+            }
+        }
+
+        /// Draws a header band (invoice number band or table head) in the
+        /// template's style and returns the text color to use on it.
+        func drawBand(_ rect: CGRect, strong: Bool) -> UIColor {
+            switch theme.template {
+            case .classic:
+                context.cgContext.setFillColor(brand.cgColor)
+                context.cgContext.fill(rect)
+                return theme.brandInkUIColor
+            case .modern:
+                if strong {
+                    fillRoundedRect(rect, color: brand, radius: theme.radius)
+                    return theme.brandInkUIColor
+                }
+                fillRoundedRect(rect, color: theme.brandTintUIColor, radius: theme.radius)
+                return brand
+            case .minimal:
+                context.cgContext.setStrokeColor(brand.cgColor)
+                context.cgContext.setLineWidth(0.8)
+                context.cgContext.move(to: CGPoint(x: rect.minX, y: rect.maxY - 0.4))
+                context.cgContext.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - 0.4))
+                context.cgContext.strokePath()
+                return brand
+            }
+        }
+
+        /// Starts a page and draws the per-page chrome: the modern brand bar
+        /// and the footer text.
+        mutating func startPage() {
+            context.beginPage()
+            if theme.template == .modern {
+                context.cgContext.setFillColor(brand.cgColor)
+                context.cgContext.fill(CGRect(x: 0, y: 0, width: 4, height: pageRect.height))
+            }
+            let footer = theme.footerText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if theme.show.footer, !footer.isEmpty {
+                draw(
+                    footer,
+                    in: CGRect(x: margin, y: pageRect.height - 36, width: pageRect.width - margin * 2, height: 26),
+                    size: 8,
+                    color: .secondaryLabel,
+                    alignment: .center
+                )
+            }
+        }
+
+        /// Phone, email, website and license from Business settings, when the
+        /// theme shows business contact details.
+        func businessContactLines() -> [String] {
+            guard theme.show.businessContact, let details = businessDetails else { return [] }
+            var lines = [details.phone, details.email, details.website]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let license = details.licenseNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !license.isEmpty { lines.append("\(L("License #")) \(license)") }
+            return lines
+        }
+
+        /// Left-aligned logo rect, at most 200pt wide and `logoSize` tall.
+        func logoRect(for image: UIImage, top: CGFloat) -> CGRect {
+            let fitted = aspectFitRect(
+                imageSize: image.size,
+                in: CGRect(x: margin, y: top, width: 200, height: theme.logoHeight)
+            )
+            return CGRect(x: margin, y: top + (theme.logoHeight - fitted.height) / 2, width: fitted.width, height: fitted.height)
+        }
+
+        /// Invoice letterhead: logo on the left, business contact on the right.
+        mutating func drawInvoiceBrandHeader() {
+            let contact = businessContactLines()
+            guard businessLogo != nil || !contact.isEmpty else { return }
+            let top: CGFloat = 40
+            var bottom = top
+            if let businessLogo {
+                businessLogo.draw(in: logoRect(for: businessLogo, top: top))
+                bottom = max(bottom, top + theme.logoHeight)
+            }
+            if !contact.isEmpty {
+                let height = CGFloat(contact.count) * 12.5
+                draw(
+                    contact.joined(separator: "\n"),
+                    in: CGRect(x: pageRect.width - margin - 250, y: top, width: 250, height: height + 4),
+                    size: 8.5,
+                    color: .secondaryLabel,
+                    alignment: .right
+                )
+                bottom = max(bottom, top + height)
+            }
+            y = bottom + 14 * theme.spacing
         }
 
         mutating func drawSectionHeading(_ text: String) {
-            draw(text, in: CGRect(x: margin, y: y, width: 270, height: 16), size: 9.5, weight: .bold, color: invoiceBlue)
+            draw(text, in: CGRect(x: margin, y: y, width: 270, height: 16), size: 9.5, weight: .bold, color: brand)
             y += 18
-            context.cgContext.setStrokeColor(invoiceBlue.cgColor)
+            context.cgContext.setStrokeColor(brand.cgColor)
             context.cgContext.setLineWidth(1.2)
             context.cgContext.move(to: CGPoint(x: margin, y: y))
             context.cgContext.addLine(to: CGPoint(x: pageRect.width - margin, y: y))
@@ -967,12 +1118,12 @@ private enum DocumentPDFRenderer {
 
             let labelRect = CGRect(x: rect.minX + 9, y: rect.maxY - 29, width: 58, height: 20)
             context.cgContext.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: UIColor.black.withAlphaComponent(0.12).cgColor)
-            fillRoundedRect(labelRect, color: .white, radius: 3)
+            fillRoundedRect(labelRect, color: UIColor.white, radius: 3)
             context.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             context.cgContext.setStrokeColor(UIColor.systemGray4.cgColor)
             context.cgContext.setLineWidth(0.6)
             UIBezierPath(roundedRect: labelRect, cornerRadius: 3).stroke()
-            draw(label, in: CGRect(x: labelRect.minX, y: labelRect.minY + 5.5, width: labelRect.width, height: 11), size: 7.5, weight: .bold, color: invoiceBlue, alignment: .center)
+            draw(label, in: CGRect(x: labelRect.minX, y: labelRect.minY + 5.5, width: labelRect.width, height: 11), size: 7.5, weight: .bold, color: brand, alignment: .center)
         }
 
         func formattedDate(_ date: Date) -> String {
@@ -983,21 +1134,23 @@ private enum DocumentPDFRenderer {
         }
 
         mutating func beginDocument(kind: String, number: String, title: String) {
-            context.beginPage()
+            startPage()
             y = margin
             if let businessLogo {
-                let target = aspectFitRect(
-                    imageSize: businessLogo.size,
-                    in: CGRect(x: margin, y: y, width: 150, height: 52)
-                )
-                businessLogo.draw(in: target)
-                y += 64
+                businessLogo.draw(in: logoRect(for: businessLogo, top: y))
+                y += theme.logoHeight + 12 * theme.spacing
             }
             if let name = estimateAppearance?.businessName.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
                 drawText(name, size: 14, weight: .semibold)
-                y += 12
             }
-            drawText(kind, size: 12, weight: .semibold, color: invoiceBlue)
+            let contact = businessContactLines()
+            if !contact.isEmpty {
+                drawText(contact.joined(separator: "  ·  "), size: 9.5, color: .secondaryLabel, top: 2)
+            }
+            if estimateAppearance?.businessName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false || !contact.isEmpty {
+                y += 12 * theme.spacing
+            }
+            drawText(kind, size: 12, weight: .semibold, color: brand)
             drawText(title.isEmpty ? kind.capitalized : title, size: 24, weight: .bold, top: 8)
             drawText(number, size: 12, color: .secondaryLabel, top: 6)
 
@@ -1016,22 +1169,22 @@ private enum DocumentPDFRenderer {
 
         mutating func drawEstimateSectionTitle(_ title: String) {
             ensureSpace(40)
-            y += 8
-            draw(title, in: CGRect(x: margin, y: y, width: 220, height: 18), size: 10, weight: .bold, color: invoiceBlue)
+            y += 8 * theme.spacing
+            draw(title, in: CGRect(x: margin, y: y, width: 220, height: 18), size: 10, weight: .bold, color: brand)
             y += 22
-            context.cgContext.setStrokeColor(invoiceBlue.cgColor)
+            context.cgContext.setStrokeColor(brand.cgColor)
             context.cgContext.setLineWidth(1.1)
             context.cgContext.move(to: CGPoint(x: margin, y: y))
             context.cgContext.addLine(to: CGPoint(x: pageRect.width - margin, y: y))
             context.cgContext.strokePath()
-            y += 13
+            y += 13 * theme.spacing
         }
 
         mutating func drawEstimateFinalTotal(_ total: Double) {
             drawEstimateSectionTitle(L("ESTIMATE TOTAL"))
             ensureSpace(78)
             let card = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: 70)
-            fillRoundedRect(card, color: UIColor(white: 0.965, alpha: 1), radius: 5)
+            fillCard(card)
             draw(
                 L("Final estimate"),
                 in: CGRect(x: card.minX + 16, y: card.minY + 15, width: 180, height: 18),
@@ -1041,9 +1194,10 @@ private enum DocumentPDFRenderer {
             )
             draw(
                 currency(total),
-                in: CGRect(x: card.minX + 190, y: card.minY + 13, width: card.width - 206, height: 34),
-                size: 22,
+                in: CGRect(x: card.minX + 190, y: card.minY + (theme.template == .modern ? 9 : 13), width: card.width - 206, height: 34),
+                size: theme.template == .modern ? 26 : 22,
                 weight: .bold,
+                color: theme.template == .modern ? brand : .label,
                 alignment: .right
             )
             draw(
@@ -1052,7 +1206,7 @@ private enum DocumentPDFRenderer {
                 size: 9.5,
                 color: UIColor.secondaryLabel
             )
-            y = card.maxY + 14
+            y = card.maxY + 14 * theme.spacing
         }
 
         mutating func drawEstimatePlan(_ sections: [EstimatePlanSection]) {
@@ -1075,7 +1229,7 @@ private enum DocumentPDFRenderer {
                 if cardHeight <= pageRect.height - (margin * 2) {
                     ensureSpace(cardHeight + 12)
                     let card = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: cardHeight)
-                    fillRoundedRect(card, color: UIColor(white: 0.965, alpha: 1), radius: 5)
+                    fillCard(card)
                     draw(
                         "\(index + 1).  \(title)",
                         in: CGRect(x: card.minX + 16, y: card.minY + 14, width: card.width - 32, height: titleHeight + 3),
@@ -1084,11 +1238,11 @@ private enum DocumentPDFRenderer {
                     )
                     var stepY = card.minY + 20 + titleHeight
                     for (step, height) in zip(steps, stepHeights) {
-                        draw("•", in: CGRect(x: card.minX + 17, y: stepY, width: 12, height: 18), size: 11, weight: .bold, color: invoiceBlue)
+                        draw("•", in: CGRect(x: card.minX + 17, y: stepY, width: 12, height: 18), size: 11, weight: .bold, color: accent)
                         draw(step, in: CGRect(x: card.minX + 34, y: stepY, width: card.width - 50, height: height + 3), size: 10.5, color: UIColor(red: 0.18, green: 0.19, blue: 0.22, alpha: 1))
                         stepY += max(18, height) + 10
                     }
-                    y = card.maxY + 12
+                    y = card.maxY + 12 * theme.spacing
                 } else {
                     drawLongEstimatePlanSection(number: index + 1, title: title, steps: steps)
                 }
@@ -1099,7 +1253,7 @@ private enum DocumentPDFRenderer {
             let titleHeight = measuredTextHeight(title, width: pageRect.width - (margin * 2) - 32, size: 13, weight: .semibold)
             ensureSpace(titleHeight + 38)
             let header = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: titleHeight + 26)
-            fillRoundedRect(header, color: UIColor(white: 0.965, alpha: 1), radius: 5)
+            fillCard(header)
             draw("\(number).  \(title)", in: header.insetBy(dx: 16, dy: 12), size: 13, weight: .semibold)
             y = header.maxY + 4
 
@@ -1107,9 +1261,11 @@ private enum DocumentPDFRenderer {
                 let height = measuredTextHeight(step, width: pageRect.width - (margin * 2) - 48, size: 10.5, weight: .regular)
                 ensureSpace(height + 18)
                 let row = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: height + 14)
-                context.cgContext.setFillColor(UIColor(white: 0.98, alpha: 1).cgColor)
-                context.cgContext.fill(row)
-                draw("•", in: CGRect(x: row.minX + 17, y: row.minY + 7, width: 12, height: 18), size: 11, weight: .bold, color: invoiceBlue)
+                if theme.template != .minimal {
+                    context.cgContext.setFillColor(UIColor(white: 0.98, alpha: 1).cgColor)
+                    context.cgContext.fill(row)
+                }
+                draw("•", in: CGRect(x: row.minX + 17, y: row.minY + 7, width: 12, height: 18), size: 11, weight: .bold, color: accent)
                 draw(step, in: CGRect(x: row.minX + 34, y: row.minY + 7, width: row.width - 50, height: height + 3), size: 10.5, color: UIColor(red: 0.18, green: 0.19, blue: 0.22, alpha: 1))
                 y = row.maxY + 4
             }
@@ -1144,7 +1300,7 @@ private enum DocumentPDFRenderer {
                     image.draw(in: aspectFitRect(imageSize: image.size, in: imageRect.insetBy(dx: 4, dy: 4)))
                     context.cgContext.restoreGState()
                     let kind = asset.kind == "floorplan" ? L("FLOOR PLAN") : L(asset.kind.uppercased())
-                    draw(kind, in: CGRect(x: x, y: imageRect.maxY + 7, width: width, height: 12), size: 8, weight: .bold, color: invoiceBlue)
+                    draw(kind, in: CGRect(x: x, y: imageRect.maxY + 7, width: width, height: 12), size: 8, weight: .bold, color: brand)
                     draw(asset.displayName, in: CGRect(x: x, y: imageRect.maxY + 20, width: width, height: 15), size: 9, color: .secondaryLabel)
                 }
                 y += rowHeight
@@ -1165,9 +1321,9 @@ private enum DocumentPDFRenderer {
                 let height = measuredTextHeight(paragraph, width: pageRect.width - (margin * 2) - 28, size: 10.5, weight: .regular)
                 ensureSpace(height + 26)
                 let box = CGRect(x: margin, y: y, width: pageRect.width - (margin * 2), height: height + 22)
-                fillRoundedRect(box, color: UIColor(white: 0.97, alpha: 1), radius: 5)
+                fillCard(box, base: UIColor(white: 0.97, alpha: 1))
                 draw(paragraph, in: box.insetBy(dx: 14, dy: 10), size: 10.5, color: UIColor(red: 0.22, green: 0.23, blue: 0.26, alpha: 1))
-                y = box.maxY + 8
+                y = box.maxY + 8 * theme.spacing
             }
         }
 
@@ -1175,7 +1331,7 @@ private enum DocumentPDFRenderer {
             ceil((text as NSString).boundingRect(
                 with: CGSize(width: width, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: UIFont.systemFont(ofSize: size, weight: weight)],
+                attributes: [.font: theme.uiFont(size: size, weight: weight)],
                 context: nil
             ).height)
         }
@@ -1250,7 +1406,7 @@ private enum DocumentPDFRenderer {
 
         mutating func ensureSpace(_ height: CGFloat) {
             guard y + height > pageRect.height - margin else { return }
-            context.beginPage()
+            startPage()
             y = margin
         }
 
@@ -1289,7 +1445,7 @@ private enum DocumentPDFRenderer {
             (text as NSString).draw(
                 in: rect,
                 withAttributes: [
-                    .font: UIFont.systemFont(ofSize: size, weight: weight),
+                    .font: theme.uiFont(size: size, weight: weight),
                     .foregroundColor: color,
                     .paragraphStyle: paragraph
                 ]
@@ -1396,15 +1552,5 @@ private enum DocumentPDFRenderer {
                   let cropped = source.cropping(to: cropRect) else { return image }
             return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
         }
-    }
-}
-
-
-extension EstimateAccent {
-    var uiColor: UIColor {
-        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0x285C9B
-        return UIColor(red: CGFloat((value >> 16) & 255) / 255,
-                       green: CGFloat((value >> 8) & 255) / 255,
-                       blue: CGFloat(value & 255) / 255, alpha: 1)
     }
 }

@@ -416,8 +416,7 @@ struct BusinessSetupView: View {
     @State private var draft = BusinessProfileSettings()
     @State private var markupText = "20"
     @State private var taxText = "0"
-    @State private var selectedLogoData: Data?
-    @State private var logoPickerItem: PhotosPickerItem?
+    @State private var branding = BrandingStore.shared
     @State private var didLoadDraft = false
 
     private let paymentTerms = ["Due on receipt", "Net 7", "Net 15", "Net 30", "Net 45", "Net 60"]
@@ -474,29 +473,23 @@ struct BusinessSetupView: View {
                 .padding(.vertical, 10)
                 .background(AppGray.bgPale)
             }
-            .task { await loadDraftIfNeeded() }
-            .onChange(of: logoPickerItem) { _, newItem in
-                guard let newItem else { return }
-                Task {
-                    guard let rawData = try? await newItem.loadTransferable(type: Data.self),
-                          let normalized = normalizedLogoData(rawData)
-                    else { return }
-                    selectedLogoData = normalized
-                }
+            .task {
+                await loadDraftIfNeeded()
+                await branding.refreshIfNeeded()
             }
         }
     }
 
+    /// Logos now live in the branding library (Settings > Branding), where a
+    /// PNG keeps its transparency. This card shows the default logo and opens
+    /// the studio; the legacy single logo is still shown until it is migrated.
     private var logoCard: some View {
-        PhotosPicker(selection: $logoPickerItem, matching: .images) {
+        NavigationLink {
+            BrandingStudioView()
+        } label: {
             VStack(spacing: 12) {
                 Group {
-                    if let image = selectedLogoData.flatMap(UIImage.init(data:)) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .padding(12)
-                    } else if let image = store.logoImage {
+                    if let image = currentLogo {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
@@ -511,21 +504,29 @@ struct BusinessSetupView: View {
                 .background(AppGray.pill)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
 
-                Text(hasLogo ? L("Change business logo") : L("Add business logo"))
-                    .font(.system(size: 14, weight: .medium))
+                HStack(spacing: 6) {
+                    Text(L("Logo & branding"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AppGray.ink)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppGray.secondary)
+                }
+                .padding(.top, 8)
+                Text(currentLogo == nil ? L("Add your logo and choose document colors") : L("Logo, colors and layout for documents"))
+                    .font(.system(size: 13))
                     .foregroundStyle(AppGray.secondary)
-                    .padding(.top, 8)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
             .businessCard()
         }
         .buttonStyle(.plain)
+        .accessibilityHint(L("Opens Branding, where you manage logos and document style."))
     }
 
-    private var hasLogo: Bool {
-        if selectedLogoData != nil { return true }
-        return store.logoImage != nil
+    private var currentLogo: UIImage? {
+        branding.logoImage(for: branding.defaultTheme, fallback: store.logoImage)
     }
 
     private var companyCard: some View {
@@ -653,7 +654,7 @@ struct BusinessSetupView: View {
         draft.defaultMarkupPercent = markup
         draft.salesTaxPercent = tax
         Task {
-            if await store.saveProfile(draft, logoData: selectedLogoData) {
+            if await store.saveProfile(draft, logoData: nil) {
                 dismiss()
             }
         }
@@ -1087,16 +1088,6 @@ private func decimal(_ text: String) -> Double? {
 
 private func displayNumber(_ number: Double) -> String {
     number.rounded() == number ? String(Int(number)) : String(format: "%.2f", number)
-}
-
-private func normalizedLogoData(_ data: Data) -> Data? {
-    guard let source = UIImage(data: data) else { return nil }
-    let maxDimension: CGFloat = 1200
-    let scale = min(1, maxDimension / max(source.size.width, source.size.height))
-    let size = CGSize(width: source.size.width * scale, height: source.size.height * scale)
-    let renderer = UIGraphicsImageRenderer(size: size)
-    let image = renderer.image { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
-    return image.jpegData(compressionQuality: 0.86)
 }
 
 #Preview("Business setup") {

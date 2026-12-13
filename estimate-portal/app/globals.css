@@ -11,6 +11,15 @@
   --success: #176b45;
 }
 
+/* DocumentTheme v1 (design-tokens/document-theme.json). EstimatePortal sets the
+   --doc-* variables from the estimate's frozen theme; the legacy names follow them.
+   Without a theme the fallbacks keep the original look. */
+.portal {
+  --blue: var(--doc-brand, #185491);
+  --blue-light: var(--doc-accent, #2f76be);
+  --blue-pale: var(--doc-brand-tint, #edf5fc);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -957,4 +966,59 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   .estimate-body { margin: 0; }
   .plan-card, .media-card { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* ---- Document themes ------------------------------------------------------
+   classic: the look above (unchanged for existing estimates).
+   modern:  brand bar on the left, tinted cards, large brand-colored total.
+   minimal: hairline rules, no fills, square corners.
+   Density scales paddings by --doc-space; fonts apply only when not "system". */
+.doc { --doc-pad: calc(48px * var(--doc-space, 1)); }
+.doc[data-font="rounded"], .doc[data-font="serif"] { font-family: var(--doc-font); }
+.doc-brand-row { display: flex; align-items: center; gap: 16px; margin: 0 0 24px; min-width: 0; }
+.doc-brand-row .business-name { margin: 0; }
+.doc-brand-text { min-width: 0; }
+.business-contact { margin: 4px 0 0; color: #777; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.doc-logo { display: inline-flex; flex: none; align-items: center; height: var(--doc-logo-h, 52px); }
+.doc-logo[data-loaded="false"] { width: 0; }
+.doc-logo img { display: block; height: 100%; width: auto; max-width: min(220px, 46vw); object-fit: contain; }
+.doc-footer { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); color: #777; font-size: 12.5px; line-height: 1.55; text-align: center; white-space: pre-wrap; }
+.doc, .doc .estimate-total-card, .doc .plan-card, .doc .notes-card, .doc .section-title {
+  transition: background-color 240ms ease, border-color 240ms ease, color 240ms ease;
+}
+
+.doc[data-density="compact"] .estimate-head { padding: var(--doc-pad) var(--doc-pad) calc(28px * var(--doc-space)); }
+.doc[data-density="compact"] .estimate-body { margin: 0 var(--doc-pad); padding: calc(26px * var(--doc-space)) 0 var(--doc-pad); }
+.doc[data-density="compact"] .estimate-total-card,
+.doc[data-density="compact"] .plan-card { padding: calc(22px * var(--doc-space)); }
+.doc[data-density="compact"] .proposal-section { margin-top: calc(30px * var(--doc-space)); }
+.doc[data-density="compact"] .plan-card li { margin: 7px 0; }
+
+.portal.doc--modern .estimate-card { border-radius: var(--doc-radius, 10px); box-shadow: inset 5px 0 0 var(--doc-brand); }
+.doc--modern .eyebrow { color: var(--doc-brand); }
+.doc--modern .section-title { border-bottom: 0; padding-bottom: 0; color: var(--doc-brand); }
+.doc--modern .estimate-total-card,
+.doc--modern .plan-card,
+.doc--modern .notes-card,
+.doc--modern .terms p { background: var(--doc-brand-tint); border-radius: var(--doc-radius, 10px); }
+.doc--modern .estimate-total-card strong { color: var(--doc-brand); font-size: clamp(30px, 6vw, 40px); }
+.doc--modern .plan-card h3 { color: var(--doc-brand); }
+
+.portal.doc--minimal .estimate-card { border-radius: 0; }
+.doc--minimal .section-title { color: var(--ink); border-bottom: 1px solid var(--doc-brand-line); }
+.doc--minimal .estimate-total-card,
+.doc--minimal .plan-card,
+.doc--minimal .notes-card,
+.doc--minimal .terms p { background: transparent; border: 1px solid var(--line); border-radius: 0; }
+.doc--minimal .estimate-total-card strong { color: var(--doc-brand); }
+.portal.doc--minimal .action-button,
+.portal.doc--minimal .action-button.primary { border-radius: 0; }
+
+@media (max-width: 640px) {
+  .doc[data-density="compact"] .estimate-head { padding: 24px 20px 20px; }
+  .doc[data-density="compact"] .estimate-body { margin: 0 20px; }
+  .doc-brand-row { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc, .doc * { transition: none !important; }
 }

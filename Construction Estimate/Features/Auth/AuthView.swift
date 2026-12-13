@@ -134,6 +134,7 @@ final class AuthStore {
                     InvoiceStore.shared.reset()
                     PaymentStore.shared.reset()
                     BusinessSettingsStore.shared.reset()
+                    BrandingStore.shared.reset()
                     isCompletingOnboarding = false
                     hasCompletedOnboarding = false
                     UserDefaults.standard.set(false, forKey: "hasCompletedOnboarding")
@@ -202,6 +203,7 @@ final class AuthStore {
         }
 
         BusinessProfile.shared.setLogo(nil)
+        BrandingStore.shared.reset()
         // The backend has removed the auth user, so this clears the local
         // Supabase session even though the remote logout endpoint may now
         // report that the user no longer exists.

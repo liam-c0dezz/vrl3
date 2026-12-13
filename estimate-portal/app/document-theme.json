@@ -1,0 +1,83 @@
+{
+  "name": "EasyBid DocumentTheme",
+  "version": 1,
+  "defaults": {
+    "version": 1,
+    "template": "classic",
+    "brandColor": "#1D5297",
+    "accentColor": "#347FE5",
+    "font": "system",
+    "density": "comfortable",
+    "logoId": null,
+    "logoSize": "medium",
+    "show": {
+      "logo": true,
+      "businessContact": true,
+      "paymentTerms": true,
+      "notes": true,
+      "footer": true
+    },
+    "footerText": ""
+  },
+  "allowed": {
+    "version": [1],
+    "template": ["classic", "modern", "minimal"],
+    "font": ["system", "rounded", "serif"],
+    "density": ["comfortable", "compact"],
+    "logoSize": ["small", "medium", "large"],
+    "showKeys": ["logo", "businessContact", "paymentTerms", "notes", "footer"],
+    "colorPattern": "^#[0-9A-F]{6}$",
+    "logoIdPattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    "footerTextMax": 200,
+    "businessNameMax": 120
+  },
+  "presets": [
+    { "id": "easybid", "name": "EasyBid Blue", "brand": "#1D5297", "accent": "#347FE5" },
+    { "id": "navy", "name": "Navy", "brand": "#0B2E5A", "accent": "#347FE5" },
+    { "id": "forest", "name": "Forest", "brand": "#287052", "accent": "#3FA374" },
+    { "id": "graphite", "name": "Graphite", "brand": "#202124", "accent": "#60646C" },
+    { "id": "terracotta", "name": "Terracotta", "brand": "#B4532A", "accent": "#E08A4F" },
+    { "id": "plum", "name": "Plum", "brand": "#5B3A8E", "accent": "#8E6CC9" },
+    { "id": "teal", "name": "Teal", "brand": "#0F6E6E", "accent": "#2BA3A3" },
+    { "id": "slate", "name": "Slate", "brand": "#60646C", "accent": "#8A8D94" }
+  ],
+  "legacyAccents": {
+    "blue": "#285C9B",
+    "black": "#202124",
+    "gray": "#60646C",
+    "green": "#287052"
+  },
+  "derived": {
+    "inkThreshold": 4.5,
+    "inkLight": "#FFFFFF",
+    "inkDark": "#17171A",
+    "tintAlpha": 0.08,
+    "lineAlpha": 0.24,
+    "radius": { "classic": 5, "modern": 10, "minimal": 0 },
+    "spacing": { "comfortable": 1, "compact": 0.82 },
+    "logoHeight": { "small": 36, "medium": 52, "large": 72 },
+    "fontStacks": {
+      "system": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Arial, sans-serif",
+      "rounded": "ui-rounded, \"SF Pro Rounded\", \"Nunito\", -apple-system, BlinkMacSystemFont, sans-serif",
+      "serif": "ui-serif, \"New York\", Georgia, \"Times New Roman\", serif"
+    }
+  },
+  "cssVars": [
+    "--doc-brand",
+    "--doc-brand-ink",
+    "--doc-accent",
+    "--doc-brand-tint",
+    "--doc-brand-line",
+    "--doc-font",
+    "--doc-radius",
+    "--doc-space",
+    "--doc-logo-h"
+  ],
+  "motion": {
+    "selectMs": 180,
+    "crossFadeMs": 240,
+    "templateMs": 220,
+    "templateShiftPx": 4,
+    "easing": "cubic-bezier(.2,.8,.2,1)"
+  }
+}

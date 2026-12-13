@@ -54,6 +54,8 @@ struct Invoice: Identifiable, Codable {
     var companyName: String = ""
     var paymentMethods: [InvoicePaymentMethod] = []
     var disclaimer: String = L("This invoice is an estimate and the final amount may vary based on actual work completed. All prices are subject to change. Payment is due upon receipt unless otherwise agreed.")
+    /// Document styling (`invoices.appearance`). Nil uses the business default theme.
+    var appearance: DocumentAppearance? = nil
 
     var subtotal: Double { items.reduce(0) { $0 + $1.total } }
     var discountAmount: Double { discount }
@@ -160,6 +162,7 @@ extension Invoice {
         case items, discount, taxPercent, status, dueDate, clientId, projectId
         case createdAt, coverTransactionFees, termsAndConditions, attachments
         case renderId, includeRender, dueAt, companyName, paymentMethods, disclaimer
+        case appearance
     }
 
     init(from decoder: Decoder) throws {
@@ -188,6 +191,7 @@ extension Invoice {
         paymentMethods = try container.decodeIfPresent([InvoicePaymentMethod].self, forKey: .paymentMethods) ?? []
         disclaimer = try container.decodeIfPresent(String.self, forKey: .disclaimer)
             ?? L("This invoice is an estimate and the final amount may vary based on actual work completed. All prices are subject to change. Payment is due upon receipt unless otherwise agreed.")
+        appearance = (try? container.decodeIfPresent(DocumentAppearance.self, forKey: .appearance)) ?? nil
     }
 }
 
@@ -396,8 +400,10 @@ final class InvoiceStore {
 
 }
 
-/// Business-wide branding shared across every invoice (and the future PDF).
-/// A contractor has one logo, so it's stored once rather than per invoice.
+/// Legacy single-logo cache (`business_profiles.logo_storage_path`).
+/// Logos now live in the branding library (`BrandingStore`, one image per
+/// `business_logos` row); this cache is only the fallback for workspaces that
+/// have a legacy logo but no library rows yet. `setLogo(nil)` clears it.
 @Observable
 final class BusinessProfile {
     static let shared = BusinessProfile()

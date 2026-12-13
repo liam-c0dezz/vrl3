@@ -130,7 +130,86 @@ textarea.field{min-height:130px;resize:vertical;line-height:1.45}
 @keyframes spin{to{transform:rotate(360deg)}}
 .photo{margin-top:8px;display:flex;align-items:center;gap:10px}
 .photo img{width:58px;height:58px;object-fit:cover;border-radius:12px}
-@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}.chart .line{stroke-dashoffset:0}}
+/* branding (DocumentTheme v1: design-tokens/document-theme.json) */
+@property --doc-brand{syntax:"<color>";inherits:true;initial-value:#1D5297}
+@property --doc-accent{syntax:"<color>";inherits:true;initial-value:#347FE5}
+@property --doc-brand-ink{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
+@property --doc-brand-tint{syntax:"<color>";inherits:true;initial-value:#EDF1F7}
+@property --doc-brand-line{syntax:"<color>";inherits:true;initial-value:#C9D5E6}
+.bpv{position:sticky;top:-10px;z-index:2;margin:6px -20px 0;padding:10px 20px 12px;background:linear-gradient(rgba(250,252,255,.98) 82%,rgba(250,252,255,0))}
+.bpv .seg{margin:0 0 10px}
+.bstage{display:grid;max-height:36dvh;overflow:auto;border-radius:16px;padding:10px;background:rgba(11,46,90,.06);overscroll-behavior:contain}
+.bstage>.doc{grid-area:1/1}
+.bstage .paper{zoom:.64}
+.bgrp{padding:14px 0 4px;border-top:.7px solid rgba(11,46,90,.08);margin-top:12px}
+.bgrp h4{margin:0 0 10px;font:600 15px var(--rounded);display:flex;justify-content:space-between;align-items:baseline}
+.bgrp h4 span{font:500 12px var(--rounded);color:var(--secondary)}
+.blogos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.btile{position:relative;aspect-ratio:1.25;border-radius:14px;display:grid;place-items:center;background:#fff;box-shadow:inset 0 0 0 1px rgba(11,46,90,.1);overflow:hidden;font:600 12px var(--rounded);color:var(--secondary);transition:box-shadow .18s cubic-bezier(.2,.8,.2,1)}
+.btile img{max-width:78%;max-height:62%;object-fit:contain}
+.btile[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--light),0 6px 16px -10px rgba(52,127,229,.8)}
+.btile.add{border:1.5px dashed rgba(52,127,229,.55);box-shadow:none;background:transparent;color:var(--light);font-size:22px}
+.btile .del{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:rgba(20,20,25,.62);color:#fff}
+.bsw{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px}
+.bsw .sw{position:relative;aspect-ratio:1;border-radius:50%;width:100%;max-width:36px;justify-self:center;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+.bsw .sw::after{content:"";position:absolute;inset:-4px;border-radius:50%;box-shadow:0 0 0 2px var(--light);opacity:0;transition:opacity .18s cubic-bezier(.2,.8,.2,1)}
+.bsw .sw[aria-checked="true"]::after{opacity:1}
+.bsw .sw[aria-checked="true"]{transform:scale(1.04)}
+.bsw .sw .half{position:absolute;inset:0;border-radius:50%;clip-path:polygon(100% 0,100% 100%,0 100%)}
+.bsw .custom{background:conic-gradient(#E5484D,#F5A524,#30A46C,#0091FF,#8E4EC6,#E5484D)}
+.bsw .custom input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.btgl{display:flex;justify-content:space-between;align-items:center;padding:9px 0;font:500 14.5px var(--rounded)}
+.btgl+.btgl{border-top:.7px solid rgba(11,46,90,.08)}
+.btgl input{width:20px;height:20px;accent-color:var(--accent)}
+.doc{--pad:calc(26px * var(--doc-space));font-family:var(--doc-font);color:#17171A;transition:--doc-brand .24s ease,--doc-accent .24s ease,--doc-brand-ink .24s ease,--doc-brand-tint .24s ease,--doc-brand-line .24s ease}
+.doc.enter .paper{animation:docIn .22s cubic-bezier(.2,.8,.2,1) both}
+.doc.leave{animation:docOut .24s ease both;pointer-events:none}
+@keyframes docIn{from{opacity:0;transform:translateY(4px)}}
+@keyframes docOut{to{opacity:0}}
+.paper{background:#fff;border-radius:var(--doc-radius);box-shadow:0 1px 2px rgba(11,46,90,.08),0 18px 36px -26px rgba(11,46,90,.45);overflow:hidden;font-size:13px;line-height:1.45}
+.d-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:var(--pad);padding-bottom:calc(var(--pad) * .8)}
+.d-id{display:flex;align-items:center;gap:12px;min-width:0}
+.d-logo{height:var(--doc-logo-h);box-sizing:content-box;width:auto;max-width:150px;object-fit:contain;flex:none}
+.d-biz{min-width:0}.d-biz b{display:block;font-size:15.5px}.d-biz span{display:block;margin-top:2px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
+.d-meta{text-align:right;flex:none}.d-kind{display:block;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.d-no{display:block;margin-top:3px;font-size:17px;font-weight:700}.d-meta small{display:block;margin-top:2px;font-size:11px;opacity:.75}
+.d-body{padding:0 var(--pad) var(--pad)}
+.d-parties{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:calc(var(--pad) * .7) 0}
+.d-lbl{display:block;font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#8A8D94;margin-bottom:3px}
+.d-parties b{display:block}.d-parties span:not(.d-lbl){display:block;color:#60646C;font-size:12px}
+table.d-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.d-table th{font-size:10px;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:8px 10px;font-weight:700}
+.d-table td{padding:calc(9px * var(--doc-space)) 10px;border-bottom:1px solid #EEF0F3;vertical-align:top}
+.d-table .r{text-align:right;white-space:nowrap}
+.d-table tr.c td{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--doc-brand);border-bottom:0}
+.d-totals{margin:14px 0 0 auto;width:min(100%,250px)}
+.d-totals div{display:flex;justify-content:space-between;padding:4px 0;color:#60646C}
+.d-totals .grand{margin-top:6px;padding:10px 12px;border-radius:var(--doc-radius);color:#17171A;font-weight:700;font-size:15px}
+.d-sec{margin-top:calc(18px * var(--doc-space))}.d-sec h5{margin:0 0 6px;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--doc-brand)}
+.d-box{margin:0;padding:10px 12px;border-radius:var(--doc-radius);background:#F6F7F9;color:#52545A;font-size:12.5px;white-space:pre-wrap}
+.d-foot{margin-top:calc(18px * var(--doc-space));padding-top:10px;border-top:1px solid #EEF0F3;text-align:center;color:#8A8D94;font-size:11px;white-space:pre-wrap}
+.doc--classic .d-head{background:var(--doc-brand);color:var(--doc-brand-ink)}
+.doc--classic .d-logo{padding:6px 8px;border-radius:max(4px,var(--doc-radius));background:#fff}
+.doc--classic .d-table th{background:var(--doc-brand);color:var(--doc-brand-ink)}
+.doc--classic .d-totals .grand{background:var(--doc-brand-tint)}
+.doc--modern .paper{box-shadow:inset 6px 0 0 var(--doc-brand),0 18px 36px -26px rgba(11,46,90,.45)}
+.doc--modern .d-kind{color:var(--doc-brand)}
+.doc--modern .d-table th{color:var(--doc-brand);border-bottom:2px solid var(--doc-brand-line)}
+.doc--modern .d-parties>div,.doc--modern .d-box{background:var(--doc-brand-tint);border-radius:var(--doc-radius);padding:10px 12px}
+.doc--modern .d-totals .grand{background:var(--doc-brand-tint);color:var(--doc-brand);font-size:20px}
+.doc--minimal .d-head{border-bottom:1.5px solid #17171A;margin:0 var(--pad);padding-left:0;padding-right:0}
+.doc--minimal .d-table th{color:#60646C;border-bottom:1px solid var(--doc-brand-line);padding-left:0}
+.doc--minimal .d-table td{padding-left:0}
+.doc--minimal .d-totals .grand{padding:10px 0;border-top:1.5px solid #17171A;border-radius:0}
+.doc--minimal .d-box{background:none;padding:0}
+.doc--minimal .d-sec h5,.doc--minimal .d-table tr.c td{color:#17171A}
+/* estimate detail sheet in the business theme */
+.est-doc .cat{color:var(--doc-brand)}
+.est-doc .totals{background:var(--doc-brand-tint);border-radius:calc(var(--doc-radius) + 8px)}
+.est-doc .totals div.t span:last-child{color:var(--doc-brand)}
+.est-doc .est-band{height:5px;border-radius:3px;background:linear-gradient(90deg,var(--doc-brand),var(--doc-accent));margin:8px 0 2px;width:64px}
+@media (max-width:420px){.d-head{flex-direction:column;gap:10px}.d-meta{text-align:left}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}.chart .line{stroke-dashoffset:0}.doc.enter .paper{animation:docFade .24s ease both!important}.doc.leave{animation:docOut .24s ease both!important}@keyframes docFade{from{opacity:0}}}
 </style>
 </head>
 <body>
@@ -138,6 +217,7 @@ textarea.field{min-height:130px;resize:vertical;line-height:1.45}
 <script>/*SUPABASE_JS*/</script>
 <script>
 "use strict";
+/*DOCUMENT_THEME*/
 /* ===== Connection: the same project and public (publishable) key as the iOS app.
    This key is meant to be public; every row is protected by Supabase row-level security,
    so a signed-in user only ever sees their own organization's data. ===== */
@@ -149,7 +229,7 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSe
 
 const app = document.getElementById("app");
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const State = { session: null, org: null, projects: [], estimates: [], invoices: [], payments: [], clients: [], loading: false, error: "" };
+const State = { session: null, org: null, projects: [], estimates: [], invoices: [], payments: [], clients: [], business: null, theme: DocumentTheme.normalizeTheme({}), loading: false, error: "" };
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -162,6 +242,7 @@ const ICON = {
   house: '<path d="M4.6 20.4V10.2L12 5l7.4 5.2v10.2Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>',
   doc: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="currentColor"/><path d="M14 3v5h5" fill="none" stroke="#fff" stroke-width="1.4" opacity=".6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" fill="currentColor"/><path d="M12 10.5v5M9.5 13h5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>',
+  brush: '<path d="M20.7 3.3a1.6 1.6 0 0 0-2.3 0l-8.6 8.6 2.3 2.3 8.6-8.6a1.6 1.6 0 0 0 0-2.3Z" fill="currentColor"/><path d="M8.6 13.2c-2 0-3.4 1.5-3.4 3.3 0 1.4-.9 2.4-2.2 2.8 1 .9 2.5 1.4 4 1.4 3 0 5-2 5-4.4Z" fill="currentColor"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
   down: '<path d="M17 7 7 17M15 17H7V9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -180,15 +261,19 @@ async function loadAll() {
     const { data: mem, error: memErr } = await db.from("organization_members").select("organization_id").eq("user_id", uid).limit(1);
     if (memErr) throw memErr;
     State.org = mem?.[0]?.organization_id || null;
-    const [p, e, i, ii, pay, c] = await Promise.all([
+    const [p, e, i, ii, pay, c, bp] = await Promise.all([
       db.from("projects").select("id,title,project_number,status,address,created_at").order("created_at", { ascending: false }),
       db.from("estimates").select("id,project_id,title,estimate_number,total,status,created_at").order("created_at", { ascending: false }),
       db.from("invoices").select("id,project_id,client_id,invoice_number,title,status,discount_amount,tax_percent,created_at,due_at").order("created_at", { ascending: false }),
       db.from("invoice_items").select("invoice_id,quantity,unit_price"),
       db.from("payments").select("id,project_id,invoice_id,amount,received_at"),
       db.from("clients").select("id,name"),
+      State.org ? db.from("business_profiles").select("business_name,phone,email,website,license_number,document_theme").eq("organization_id", State.org).maybeSingle() : Promise.resolve({ data: null }),
     ]);
     for (const r of [p, e, i, ii, pay, c]) if (r.error) throw r.error;
+    // Branding is optional: an older database without document_theme still loads the dashboard.
+    State.business = bp.error ? null : bp.data;
+    State.theme = DocumentTheme.normalizeTheme(State.business?.document_theme);
     const sums = {};
     for (const it of ii.data) sums[it.invoice_id] = (sums[it.invoice_id] || 0) + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0);
     State.projects = p.data; State.estimates = e.data; State.payments = pay.data; State.clients = c.data;
@@ -238,6 +323,7 @@ function render() {
   const month = new Date().toLocaleDateString("en-US", { month: "long" });
   app.innerHTML = `
   <header class="top rise"><span class="logo">${svg("house", 22).replace('stroke="currentColor"', 'stroke="#fff"')}</span><h1>Home</h1>
+    <button class="iconbtn glass press" id="branding" aria-label="Branding">${svg("brush", 19)}</button>
     <button class="iconbtn glass press" id="refresh" aria-label="Refresh">${svg("refresh", 19)}</button>
     <button class="iconbtn glass press" id="signout" aria-label="Sign out">${svg("out", 19)}</button></header>
   ${State.error ? `<div class="card glass err" role="alert">${esc(State.error)}</div>` : ""}
@@ -259,6 +345,7 @@ function render() {
   <section class="card glass rise" style="animation-delay:.26s"><div class="sh"><h2>Recent activity</h2></div>
     ${f.activity.length ? f.activity.map(activityRow).join("") : `<div class="empty"><b>No activity yet</b>Payments and invoices from the app show up here.</div>`}</section>`;
   document.getElementById("refresh").onclick = loadAll;
+  document.getElementById("branding").onclick = () => openBrandingSheet();
   document.getElementById("signout").onclick = async () => { await db.auth.signOut(); };
   document.getElementById("newEstimate").onclick = () => openEstimateSheet();
   document.getElementById("newProject").onclick = () => openProjectSheet();
@@ -502,12 +589,183 @@ async function openEstimateDetail(id, fresh = false) {
   const p = State.projects.find(x => x.id === est.project_id);
   const cats = {}; for (const it of items || []) (cats[it.category || "Items"] ||= []).push(it);
   const row = (l, v, cls = "") => `<div class="${cls}"><span>${l}</span><span>${money(Number(v) || 0)}</span></div>`;
-  body.innerHTML = `${fresh ? `<p class="pill" style="display:inline-block;background:rgba(52,199,89,.15);color:var(--green);margin:4px 0 0">Saved to your account</p>` : ""}
+  const theme = DocumentTheme.resolveTheme(est.appearance, State.theme);
+  body.className = "in-sheet " + DocumentTheme.themeClassName(theme) + " est-doc";
+  body.style.cssText = DocumentTheme.themeStyleText(theme);
+  body.style.fontFamily = "var(--sf)";
+  body.innerHTML = `<div class="est-band" aria-hidden="true"></div>${fresh ? `<p class="pill" style="display:inline-block;background:rgba(52,199,89,.15);color:var(--green);margin:4px 0 0">Saved to your account</p>` : ""}
     <h3>${esc(est.title || "Estimate")}</h3><p class="note" style="margin-top:2px">${esc(p?.title || "")}${est.estimate_number ? " · " + esc(est.estimate_number) : ""}${est.status ? `<span class="tag">${esc(est.status)}</span>` : ""}</p>
     ${Object.entries(cats).map(([c, list]) => `<div class="cat">${esc(c)}</div>${list.map(it => `<div class="item"><span>${esc(it.name || "Item")}<br><span class="q">${Number(it.quantity) || 0} ${esc(it.unit_label || "")} × ${money(Number(it.unit_price) || 0)}</span></span><b>${money(Number(it.total) || 0)}</b></div>`).join("")}`).join("") || `<p class="empty">No line items.</p>`}
     <div class="totals">${row("Subtotal", est.subtotal)}${Number(est.markup_amount) ? row(`Markup ${Number(est.markup_pct) || 0}%`, est.markup_amount) : ""}${Number(est.contingency_amount) ? row(`Contingency ${Number(est.contingency_pct) || 0}%`, est.contingency_amount) : ""}${row("Total", est.total, "t")}</div>
     ${Array.isArray(est.exclusions) && est.exclusions.length ? `<div class="cat">Not included</div><p class="note">${est.exclusions.map(esc).join("<br>")}</p>` : ""}
     <p class="note">Open the EasyBid app to edit, send or invoice this estimate.</p>`;
+}
+
+/* ---------- branding: logo library + business document theme ---------- */
+/* Logos: private bucket business-assets at <org>/logos/<uuid>.png|jpg plus a business_logos row
+   (max 6 per business). The theme is saved to business_profiles.document_theme; the app copies
+   it into each estimate or invoice when it is styled or sent. */
+const MAX_LOGOS = 6, MAX_LOGO_BYTES = 5 * 1024 * 1024;
+const Brand = { logos: [], urls: {}, theme: null, kind: "invoice", current: null, lastKey: "" };
+const SHOW_LABELS = { logo: "Logo", businessContact: "Business contact", paymentTerms: "Payment terms", notes: "Notes", footer: "Footer" };
+
+async function loadLogos() {
+  const { data, error } = await db.from("business_logos").select("id,storage_path,display_name,mime_type,sort_order,created_at").order("sort_order").order("created_at");
+  if (error) throw error;
+  Brand.logos = data || [];
+  await Promise.all(Brand.logos.map(async l => {
+    if (Brand.urls[l.id]) return;
+    const { data: blob } = await db.storage.from("business-assets").download(l.storage_path);
+    if (blob) Brand.urls[l.id] = URL.createObjectURL(blob);
+  }));
+}
+function imageSize(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve({ width: img.naturalWidth, height: img.naturalHeight }); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That image couldn't be read. Try another PNG or JPEG.")); };
+    img.src = url;
+  });
+}
+async function uploadLogo(file) {
+  if (!State.org) throw new Error("Your account isn't set up yet. Open the EasyBid app once to finish setup.");
+  if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error("Use a PNG or JPEG file.");
+  if (file.size > MAX_LOGO_BYTES) throw new Error("That file is over 5 MB. Try a smaller export.");
+  if (Brand.logos.length >= MAX_LOGOS) throw new Error("You can keep 6 logos. Delete one to add another.");
+  const { width, height } = await imageSize(file);
+  const id = uuid().toLowerCase(), path = `${State.org.toLowerCase()}/logos/${id}.${file.type === "image/png" ? "png" : "jpg"}`;
+  const up = await db.storage.from("business-assets").upload(path, file, { contentType: file.type, upsert: false });
+  if (up.error) throw new Error("The logo couldn't be uploaded. " + (up.error.message || ""));
+  const name = (file.name.replace(/\.[^.]+$/, "").trim() || "Logo").slice(0, 60);
+  const ins = await db.from("business_logos").insert({ id, organization_id: State.org, storage_path: path, display_name: name, mime_type: file.type, width, height, sort_order: Brand.logos.length });
+  if (ins.error) { await db.storage.from("business-assets").remove([path]); throw new Error(/6 logos/.test(ins.error.message || "") ? "You can keep 6 logos. Delete one to add another." : "The logo couldn't be saved. " + (ins.error.message || "")); }
+  Brand.urls[id] = URL.createObjectURL(file);
+  Brand.logos.push({ id, storage_path: path, display_name: name, mime_type: file.type });
+  return id;
+}
+async function deleteLogo(id) {
+  const logo = Brand.logos.find(l => l.id === id); if (!logo) return;
+  const { error } = await db.from("business_logos").delete().eq("id", id);
+  if (error) throw new Error("The logo couldn't be deleted.");
+  await db.storage.from("business-assets").remove([logo.storage_path]);
+  Brand.logos = Brand.logos.filter(l => l.id !== id);
+  if (Brand.urls[id]) { URL.revokeObjectURL(Brand.urls[id]); delete Brand.urls[id]; }
+}
+
+function docPreviewHTML(t, kind) {
+  const b = State.business || {}, name = b.business_name || "Your business";
+  const logoURL = t.show.logo && t.logoId ? Brand.urls[t.logoId] : null;
+  const contact = t.show.businessContact ? [b.phone, b.email, b.website, b.license_number ? "Lic. " + b.license_number : ""].filter(Boolean).join(" · ") : "";
+  const inv = kind === "invoice";
+  const items = inv ? [["Demolition and haul-away", "1 job", 1850], ["Porcelain floor tile, installed", "180 sq ft", 2610], ["Vanity and fixture install", "1 job", 1240]]
+    : [["c", "Demolition"], ["Remove tub and surround", "1 job", 950], ["Haul-away and disposal", "1 load", 420], ["c", "Tile"], ["Porcelain wall tile to ceiling", "180 sq ft", 2610]];
+  const sub = items.filter(r => r[0] !== "c").reduce((s, r) => s + r[2], 0), extra = inv ? sub * .06 : sub * .12;
+  return `<div class="paper"><header class="d-head"><div class="d-id">${logoURL ? `<img class="d-logo" src="${logoURL}" alt="">` : ""}<div class="d-biz"><b>${esc(name)}</b>${contact ? `<span>${esc(contact)}</span>` : ""}</div></div>
+    <div class="d-meta"><span class="d-kind">${inv ? "Invoice" : "Estimate"}</span><span class="d-no">${inv ? "INV-1042" : "EST-2031"}</span><small>Sample document</small></div></header>
+    <div class="d-body"><div class="d-parties"><div><span class="d-lbl">${inv ? "Bill to" : "Prepared for"}</span><b>Jordan Rivera</b><span>48 Maple Ave</span></div><div><span class="d-lbl">Project</span><b>Primary bath remodel</b></div></div>
+    <table class="d-table"><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Amount</th></tr></thead><tbody>${items.map(r => r[0] === "c" ? `<tr class="c"><td colspan="3">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td class="r">${r[1]}</td><td class="r">${money(r[2])}</td></tr>`).join("")}</tbody></table>
+    <div class="d-totals"><div><span>Subtotal</span><span>${money(sub)}</span></div><div><span>${inv ? "Tax 6%" : "Markup 12%"}</span><span>${money(extra)}</span></div><div class="grand"><span>${inv ? "Total due" : "Estimate total"}</span><span>${money(sub + extra)}</span></div></div>
+    ${t.show.notes ? `<div class="d-sec"><h5>Notes</h5><p class="d-box">${inv ? "Thank you! Final walkthrough is booked for Friday." : "Price holds for 30 days. Permit fees are not included."}</p></div>` : ""}
+    ${t.show.paymentTerms ? `<div class="d-sec"><h5>Payment terms</h5><p class="d-box">Net 15. A 50% deposit schedules the work.</p></div>` : ""}
+    ${t.show.footer && t.footerText.trim() ? `<footer class="d-foot">${esc(t.footerText.trim())}</footer>` : ""}</div></div>`;
+}
+function renderBrandPreview() {
+  const stage = document.getElementById("bStage"); if (!stage) return;
+  const t = Brand.theme, key = t.template + Brand.kind;
+  const apply = el => { el.className = DocumentTheme.themeClassName(t); el.style.cssText = DocumentTheme.themeStyleText(t); el.dataset.font = t.font; el.dataset.density = t.density; el.innerHTML = docPreviewHTML(t, Brand.kind); };
+  const cur = Brand.current && stage.contains(Brand.current) ? Brand.current : null;
+  if (cur && Brand.lastKey === key) { apply(cur); return; }
+  const next = document.createElement("div"); apply(next);
+  if (cur) { cur.classList.add("leave"); setTimeout(() => cur.remove(), 260); next.classList.add("enter"); }
+  stage.append(next); Brand.current = next; Brand.lastKey = key;
+}
+function setBrand(patch) {
+  Brand.theme = DocumentTheme.normalizeTheme({ ...Brand.theme, ...patch, show: { ...Brand.theme.show, ...(patch.show || {}) } });
+  syncBrandControls(); renderBrandPreview();
+}
+function syncBrandControls() {
+  const body = document.getElementById("sheetBody"); if (!body || !document.getElementById("bStage")) return;
+  const t = Brand.theme;
+  const mark = (sel, on) => body.querySelectorAll(sel).forEach(el => el.setAttribute(el.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", String(on(el))));
+  mark("[data-logo]", el => (el.dataset.logo || null) === t.logoId);
+  mark("[data-tpl]", el => el.dataset.tpl === t.template);
+  mark("[data-font]", el => el.dataset.font === t.font);
+  mark("[data-dens]", el => el.dataset.dens === t.density);
+  mark("[data-size]", el => el.dataset.size === t.logoSize);
+  mark("[data-kind]", el => el.dataset.kind === Brand.kind);
+  body.querySelectorAll(".seg button").forEach(b => b.classList.toggle("on", b.getAttribute("aria-checked") === "true"));
+  const preset = DocumentTheme.presetFor(t);
+  mark("#bBrand .sw[data-hex]", el => !!preset && el.dataset.hex === t.brandColor);
+  mark("#bAccent .sw[data-hex]", el => el.dataset.hex === t.accentColor);
+  body.querySelector("#bBrandName").textContent = preset ? preset.name : "Custom " + t.brandColor;
+  body.querySelector("#bBrandPick").value = t.brandColor.toLowerCase();
+  body.querySelector("#bAccentPick").value = t.accentColor.toLowerCase();
+  body.querySelectorAll("[data-show]").forEach(i => i.checked = t.show[i.dataset.show]);
+  const f = body.querySelector("#bFooter"); if (document.activeElement !== f) f.value = t.footerText;
+}
+function renderLogoTiles() {
+  const box = document.getElementById("bLogos"); if (!box) return;
+  box.innerHTML = `<button class="btile" data-logo="" aria-pressed="false">No logo</button>` + Brand.logos.map(l => `<div class="btile" role="button" tabindex="0" data-logo="${esc(l.id)}" aria-pressed="false" aria-label="${esc(l.display_name)}">${Brand.urls[l.id] ? `<img src="${Brand.urls[l.id]}" alt="">` : esc(l.display_name)}<button class="del" data-del="${esc(l.id)}" aria-label="Delete ${esc(l.display_name)}">${svg("x", 10)}</button></div>`).join("")
+    + (Brand.logos.length < MAX_LOGOS ? `<label class="btile add" aria-label="Upload logo">+<input type="file" id="bFile" accept="image/png,image/jpeg" hidden></label>` : "");
+  document.getElementById("bLogoCount").textContent = `${Brand.logos.length} of ${MAX_LOGOS}`;
+  box.querySelectorAll("[data-logo]").forEach(el => el.addEventListener("click", e => { if (!e.target.closest(".del")) setBrand({ logoId: el.dataset.logo || null, show: { logo: true } }); }));
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Delete this logo? Documents that use it will show no logo.")) return;
+    const err = document.getElementById("bErr"); err.textContent = "";
+    try { await deleteLogo(b.dataset.del); if (Brand.theme.logoId === b.dataset.del) Brand.theme = DocumentTheme.normalizeTheme({ ...Brand.theme, logoId: null }); renderLogoTiles(); syncBrandControls(); renderBrandPreview(); }
+    catch (e) { err.textContent = e.message; }
+  });
+  const file = document.getElementById("bFile");
+  if (file) file.onchange = async () => {
+    const f = file.files?.[0]; const err = document.getElementById("bErr"); err.textContent = ""; if (!f) return;
+    try { const id = await uploadLogo(f); renderLogoTiles(); setBrand({ logoId: id, show: { logo: true } }); }
+    catch (e) { err.textContent = e.message; renderLogoTiles(); }
+  };
+  syncBrandControls();
+}
+async function openBrandingSheet() {
+  const body = openSheet(`<div class="spin" aria-label="Loading"></div>`);
+  try { await loadLogos(); } catch { body.innerHTML = `<h3>Branding</h3><p class="err">Your logos couldn't be loaded. Check your connection and try again.</p>`; return; }
+  Brand.theme = DocumentTheme.normalizeTheme(State.theme); Brand.current = null; Brand.lastKey = "";
+  const P = DocumentTheme.presets, stacks = DocumentTheme.spec.derived.fontStacks;
+  const accents = [...new Set(P.map(p => p.accent))];
+  const seg = (attr, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button role="radio" data-${attr}="${v}">${l}</button>`).join("")}</div>`;
+  body.innerHTML = `<h3>Branding</h3><p class="note" style="margin-top:2px">Your logo, colors and layout for invoices and estimates. The app uses the same settings.</p>
+    <div class="bpv">${seg("kind", [["invoice", "Invoice"], ["estimate", "Estimate"]])}<div class="bstage" id="bStage" aria-label="Live preview"></div></div>
+    <div class="bgrp"><h4>Logo <span id="bLogoCount"></span></h4><div class="blogos" id="bLogos"></div><p class="note">PNG or JPEG, up to 5 MB. Upload once, then pick it here.</p></div>
+    <div class="bgrp"><h4>Logo size</h4>${seg("size", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</div>
+    <div class="bgrp"><h4>Brand color <span id="bBrandName"></span></h4><div class="bsw" id="bBrand" role="radiogroup" aria-label="Brand color">${P.map(p => `<button class="sw" role="radio" data-hex="${p.brand}" data-accent="${p.accent}" aria-label="${esc(p.name)}" style="background:${p.brand}"><span class="half" style="background:${p.accent}"></span></button>`).join("")}<span class="sw custom"><input type="color" id="bBrandPick" aria-label="Custom brand color"></span></div></div>
+    <div class="bgrp"><h4>Accent</h4><div class="bsw" id="bAccent" role="radiogroup" aria-label="Accent color">${accents.map(h => `<button class="sw" role="radio" data-hex="${h}" aria-label="Accent ${h}" style="background:${h}"></button>`).join("")}<span class="sw custom"><input type="color" id="bAccentPick" aria-label="Custom accent color"></span></div></div>
+    <div class="bgrp"><h4>Layout</h4>${seg("tpl", [["classic", "Classic"], ["modern", "Modern"], ["minimal", "Minimal"]])}</div>
+    <div class="bgrp"><h4>Font</h4><div class="seg" role="radiogroup">${[["system", "System"], ["rounded", "Rounded"], ["serif", "Serif"]].map(([v, l]) => `<button role="radio" data-font="${v}" style="font-family:${esc(stacks[v])}">${l}</button>`).join("")}</div></div>
+    <div class="bgrp"><h4>Spacing</h4>${seg("dens", [["comfortable", "Comfortable"], ["compact", "Compact"]])}</div>
+    <div class="bgrp"><h4>Show on documents</h4>${DocumentTheme.spec.allowed.showKeys.map(k => `<label class="btgl">${SHOW_LABELS[k]}<input type="checkbox" data-show="${k}"></label>`).join("")}</div>
+    <div class="bgrp"><h4>Footer</h4><textarea class="field" id="bFooter" maxlength="200" style="min-height:70px" placeholder="Licensed and insured. Thank you for your business."></textarea></div>
+    <div class="err" id="bErr" role="alert"></div>
+    <button class="btn press" id="bSave" style="margin-top:16px">Save branding</button>`;
+  body.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { Brand.kind = b.dataset.kind; syncBrandControls(); renderBrandPreview(); });
+  body.querySelectorAll("[data-size]").forEach(b => b.onclick = () => setBrand({ logoSize: b.dataset.size }));
+  body.querySelectorAll("[data-tpl]").forEach(b => b.onclick = () => setBrand({ template: b.dataset.tpl }));
+  body.querySelectorAll("[data-font]").forEach(b => b.onclick = () => setBrand({ font: b.dataset.font }));
+  body.querySelectorAll("[data-dens]").forEach(b => b.onclick = () => setBrand({ density: b.dataset.dens }));
+  body.querySelectorAll("#bBrand .sw[data-hex]").forEach(b => b.onclick = () => setBrand({ brandColor: b.dataset.hex, accentColor: b.dataset.accent }));
+  body.querySelectorAll("#bAccent .sw[data-hex]").forEach(b => b.onclick = () => setBrand({ accentColor: b.dataset.hex }));
+  body.querySelector("#bBrandPick").oninput = e => setBrand({ brandColor: e.target.value });
+  body.querySelector("#bAccentPick").oninput = e => setBrand({ accentColor: e.target.value });
+  body.querySelectorAll("[data-show]").forEach(i => i.onchange = () => setBrand({ show: { [i.dataset.show]: i.checked } }));
+  body.querySelector("#bFooter").oninput = e => setBrand({ footerText: e.target.value });
+  body.querySelector("#bSave").onclick = async () => {
+    const err = body.querySelector("#bErr"), btn = body.querySelector("#bSave"); err.textContent = "";
+    if (!State.org) { err.textContent = "Your account isn't set up yet. Open the EasyBid app once to finish setup."; return; }
+    btn.disabled = true;
+    const { error } = await db.from("business_profiles").upsert({ organization_id: State.org, document_theme: Brand.theme }, { onConflict: "organization_id" });
+    btn.disabled = false;
+    if (error) { err.textContent = "Branding couldn't be saved. " + (error.message || ""); return; }
+    State.theme = Brand.theme; State.business = { ...(State.business || {}), document_theme: Brand.theme };
+    btn.textContent = "Saved"; setTimeout(() => { if (btn.isConnected) btn.textContent = "Save branding"; }, 1600);
+  };
+  renderLogoTiles();
+  renderBrandPreview();
 }
 
 /* ---------- start ---------- */

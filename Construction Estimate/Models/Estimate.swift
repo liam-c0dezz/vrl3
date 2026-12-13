@@ -81,6 +81,8 @@ struct ToolRentalInfo: Codable {
     let notes: String?
 }
 
+/// Legacy 4-color estimate accent (superseded by `DocumentTheme`). Kept only so
+/// saved appearances decode; the UI no longer offers it.
 enum EstimateAccent: String, Codable, CaseIterable, Identifiable {
     case blue, black, gray, green
     var id: String { rawValue }
@@ -94,9 +96,71 @@ enum EstimateAccent: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Per-document styling stored in `estimates.appearance` and
+/// `invoices.appearance` (jsonb): `{ businessName, accent?, theme? }`.
+/// `theme` is a frozen copy of the business default taken when the user styles
+/// or sends the document. Without `theme`, the business default applies, tinted
+/// by the legacy 4-color `accent` when one was saved by an older app version.
 struct EstimateAppearance: Codable, Equatable {
-    var accent: EstimateAccent = .blue
+    /// Legacy 4-color accent. Kept for decoding and for older app versions,
+    /// which require the key; new documents style themselves with `theme`.
+    var accent: EstimateAccent? = nil
     var businessName: String = ""
+    var theme: DocumentTheme? = nil
+
+    init(accent: EstimateAccent? = nil, businessName: String = "", theme: DocumentTheme? = nil) {
+        self.accent = accent
+        self.businessName = businessName
+        self.theme = theme
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case accent, businessName, theme
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init()
+        guard let container = try? decoder.container(keyedBy: CodingKeys.self) else { return }
+        // Unknown legacy accents decode as blue, like the old CHECK's default.
+        if let rawAccent = (try? container.decodeIfPresent(String.self, forKey: .accent)) ?? nil {
+            accent = EstimateAccent(rawValue: rawAccent.lowercased()) ?? .blue
+        }
+        businessName = String(((try? container.decodeIfPresent(String.self, forKey: .businessName)) ?? nil)?.prefix(120) ?? "")
+        theme = (try? container.decodeIfPresent(DocumentTheme.self, forKey: .theme)) ?? nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        // Older app versions decode `accent` and `businessName` as required keys.
+        try container.encode(accent ?? closestLegacyAccent, forKey: .accent)
+        try container.encode(String(businessName.prefix(120)), forKey: .businessName)
+        try container.encodeIfPresent(theme?.normalized, forKey: .theme)
+    }
+
+    /// The old accent that best matches the theme, so older app versions keep
+    /// showing a close color.
+    private var closestLegacyAccent: EstimateAccent {
+        guard let brand = theme?.normalized.brandColor else { return .blue }
+        return EstimateAccent.allCases.first { $0.hex == brand } ?? .blue
+    }
+
+    /// The theme this document renders with: its own frozen theme, else the
+    /// business default (with the legacy accent's brand color when present).
+    func resolvedTheme(businessDefault: DocumentTheme) -> DocumentTheme {
+        if let theme { return theme.normalized }
+        if let accent { return DocumentTheme.legacy(accent: accent.rawValue, base: businessDefault.normalized) }
+        return businessDefault.normalized
+    }
+}
+
+/// Estimates and invoices share one appearance shape.
+typealias DocumentAppearance = EstimateAppearance
+
+extension Optional where Wrapped == EstimateAppearance {
+    /// Resolves an optional document appearance (nil = business default).
+    func resolvedTheme(businessDefault: DocumentTheme) -> DocumentTheme {
+        self?.resolvedTheme(businessDefault: businessDefault) ?? businessDefault.normalized
+    }
 }
 
 struct Estimate: Identifiable, Codable {

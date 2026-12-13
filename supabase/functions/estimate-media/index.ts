@@ -34,6 +34,52 @@ async function sha256(value: string): Promise<string> {
     .join("");
 }
 
+function fileResponse(file: Blob, contentType: string): Response {
+  return new Response(file, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": contentType,
+      "Content-Length": String(file.size),
+      "Cache-Control": "private, no-store, max-age=0",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+type ShareRow = {
+  estimate_id: string;
+  organization_id: string;
+  snapshot: { estimate?: { theme?: { logoId?: unknown; show?: { logo?: unknown } } }; logo?: unknown } | null;
+};
+
+// The business logo chosen for this estimate. The logo id comes from the frozen
+// snapshot (never from the request), and the row must belong to the same
+// organization as the share link, so a token can only ever reveal its own logo.
+// deno-lint-ignore no-explicit-any
+async function serveLogo(admin: any, share: ShareRow): Promise<Response> {
+  const theme = share.snapshot?.estimate?.theme;
+  const logoID = theme?.logoId;
+  if (!share.snapshot?.logo || theme?.show?.logo === false || !isUUID(logoID)) {
+    return json("Logo not found.", 404);
+  }
+  const { data: logo, error: logoError } = await admin
+    .from("business_logos")
+    .select("storage_path, mime_type")
+    .eq("id", logoID.toLowerCase())
+    .eq("organization_id", share.organization_id)
+    .maybeSingle();
+  if (logoError || !logo?.storage_path) return json("Logo not found.", 404);
+
+  const { data: file, error: downloadError } = await admin.storage
+    .from("business-assets")
+    .download(logo.storage_path);
+  if (downloadError || !file) return json("Logo not found.", 404);
+  return fileResponse(file, logo.mime_type === "image/png" ? "image/png" : "image/jpeg");
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -53,7 +99,8 @@ Deno.serve(async (request) => {
 
   const token = typeof body.token === "string" ? body.token : "";
   const mediaID = body.media_id;
-  if (!/^[0-9a-f]{64}$/.test(token) || !isUUID(mediaID)) {
+  const wantsLogo = body.asset === "logo";
+  if (!/^[0-9a-f]{64}$/.test(token) || (!wantsLogo && !isUUID(mediaID))) {
     return json("Invalid media request.", 400);
   }
 
@@ -63,7 +110,7 @@ Deno.serve(async (request) => {
   const tokenHash = await sha256(token);
   const { data: share, error: shareError } = await admin
     .from("estimate_share_links")
-    .select("estimate_id, status, expires_at")
+    .select("estimate_id, organization_id, snapshot, status, expires_at")
     .eq("token_hash", tokenHash)
     .neq("status", "revoked")
     .maybeSingle();
@@ -71,6 +118,8 @@ Deno.serve(async (request) => {
   if (shareError || !share || new Date(share.expires_at).getTime() <= Date.now()) {
     return json("This estimate media is no longer available.", 404);
   }
+
+  if (wantsLogo) return await serveLogo(admin, share);
 
   const { data: media, error: mediaError } = await admin
     .from("estimate_media")

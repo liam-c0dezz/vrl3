@@ -50,6 +50,9 @@ struct SettingsView: View {
                     HapticButton("Upsells") {
                         businessSetupDestination = .upsells
                     }
+                    HapticNavigationLink(destination: BrandingStudioView()) {
+                        Text(L("Branding"))
+                    }
                 }
 
                 Section {

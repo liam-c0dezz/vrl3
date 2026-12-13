@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B2E5A">
+<title>EasyBid branding studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ---------- App tokens (EasyBid look: pale-blue glass, navy/blue brand) ---------- */
+:root{
+  --dark:#0B2E5A;--light:#347FE5;--accent:#1D5297;
+  --ink:#141419;--item:#4D4D54;--secondary:#6E6E76;--muted:#AEAEB2;
+  --bg-a:#DCE8F8;--bg-b:#F2F6FC;--bg-c:#EEF3FA;--bg-d:#F7F9FC;
+  --glass:rgba(255,255,255,.52);--glass-strong:rgba(255,255,255,.78);--glass-edge:rgba(255,255,255,.85);
+  --hair:rgba(11,46,90,.09);--chip:rgba(11,46,90,.06);--chip-on:#fff;
+  --shadow:0 18px 40px -24px rgba(11,46,90,.38);
+  --ring:#347FE5;
+  --rounded:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;
+  --sf:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,"Helvetica Neue",sans-serif;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --t-select:180ms;--t-fade:240ms;--t-template:220ms;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ink:#F2F4F8;--item:#C9CED8;--secondary:#98A0AE;--muted:#6B7280;
+    --bg-a:#0A1A33;--bg-b:#0E2140;--bg-c:#0C1B35;--bg-d:#09162B;
+    --glass:rgba(22,40,70,.55);--glass-strong:rgba(28,48,82,.85);--glass-edge:rgba(255,255,255,.08);
+    --hair:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--chip-on:rgba(255,255,255,.16);
+    --shadow:0 18px 40px -24px rgba(0,0,0,.7);--ring:#7FB0F5;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --ink:#F2F4F8;--item:#C9CED8;--secondary:#98A0AE;--muted:#6B7280;
+  --bg-a:#0A1A33;--bg-b:#0E2140;--bg-c:#0C1B35;--bg-d:#09162B;
+  --glass:rgba(22,40,70,.55);--glass-strong:rgba(28,48,82,.85);--glass-edge:rgba(255,255,255,.08);
+  --hair:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--chip-on:rgba(255,255,255,.16);
+  --shadow:0 18px 40px -24px rgba(0,0,0,.7);--ring:#7FB0F5;
+  color-scheme:dark;
+}
+
+/* Registered so theme colors cross-fade instead of snapping. */
+@property --doc-brand{syntax:"<color>";inherits:true;initial-value:#1D5297}
+@property --doc-accent{syntax:"<color>";inherits:true;initial-value:#347FE5}
+@property --doc-brand-ink{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
+@property --doc-brand-tint{syntax:"<color>";inherits:true;initial-value:#EDF1F7}
+@property --doc-brand-line{syntax:"<color>";inherits:true;initial-value:#C9D5E6}
+
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font:15px/1.4 var(--sf);color:var(--ink);background:linear-gradient(160deg,var(--bg-a) 0%,var(--bg-b) 38%,var(--bg-c) 70%,var(--bg-d) 100%) fixed;background-color:var(--bg-b);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);box-shadow:inset 0 1px 1px var(--glass-edge),var(--shadow)}
+
+/* ---------- Layout ---------- */
+.wrap{max-width:1180px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom))}
+.top{display:flex;align-items:center;gap:12px;margin:6px 0 18px}
+.mark{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;flex:none;background:linear-gradient(150deg,#347FE5,#0B2E5A);box-shadow:0 8px 18px -10px rgba(11,46,90,.6)}
+.top .tt{flex:1;min-width:0}
+.top h1{margin:0;font:700 28px/1.1 var(--sf);letter-spacing:-.3px}
+.top p{margin:3px 0 0;color:var(--secondary);font:500 13.5px var(--rounded)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 18px;border-radius:999px;font:700 14.5px var(--rounded);color:#fff;background:linear-gradient(135deg,var(--accent),var(--light));box-shadow:inset 0 1px 1px rgba(255,255,255,.2),0 12px 22px -12px rgba(29,82,151,.6);transition:transform var(--t-select) var(--ease),opacity var(--t-select)}
+.btn:active{transform:scale(.97)}
+.btn.ghost{color:var(--ink);background:var(--glass-strong);box-shadow:inset 0 1px 1px var(--glass-edge),0 8px 18px -14px rgba(11,46,90,.4)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+@media (min-width:920px){.grid{grid-template-columns:minmax(0,410px) minmax(0,1fr);align-items:start}.preview-col{position:sticky;top:16px}.stage{max-height:calc(100vh - 92px);overflow:auto}}
+/* Phones and tablets: the preview stays pinned above the controls so every change is visible. */
+@media (max-width:919px){
+  .preview-col{order:-1;position:sticky;top:0;z-index:5;margin:0 -16px;padding:8px 16px 12px;background:linear-gradient(var(--bg-b) 78%,transparent)}
+  .stage{max-height:40vh;overflow:auto;overscroll-behavior:contain}
+  .stage .paper{zoom:.7}
+}
+
+/* ---------- Controls ---------- */
+.panel{border-radius:24px;padding:6px 18px 18px}
+.group{padding:14px 0 16px;border-top:.7px solid var(--hair)}
+.group:first-child{border-top:0}
+.gh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px}
+.gh h2{margin:0;font:700 15.5px var(--rounded)}
+.gh span{color:var(--secondary);font:500 12px var(--rounded)}
+
+.logos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.logo-tile{position:relative;aspect-ratio:1.25;border-radius:14px;display:grid;place-items:center;background:var(--glass-strong);box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden;transition:box-shadow var(--t-select) var(--ease),transform var(--t-select) var(--ease)}
+.logo-tile img{max-width:78%;max-height:62%;object-fit:contain}
+.logo-tile .tile-lbl{font:600 11.5px var(--rounded);color:var(--secondary);text-align:center;line-height:1.2;padding:0 4px}
+.logo-tile[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--ring),0 6px 16px -10px rgba(52,127,229,.8)}
+.logo-tile:active{transform:scale(.97)}
+.logo-tile .del{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:rgba(20,20,25,.62);color:#fff;opacity:.92}
+.logo-tile.add{border:1.5px dashed rgba(52,127,229,.55);box-shadow:none;background:transparent;color:var(--light)}
+.logo-tile.add[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.drop-hint{margin:8px 0 0;color:var(--secondary);font:500 12px/1.4 var(--rounded)}
+.drop-hint.err{color:#C2362B}
+.logos.drag{outline:2px dashed var(--ring);outline-offset:4px;border-radius:14px}
+
+.seg{position:relative;display:flex;padding:3px;border-radius:12px;background:var(--chip)}
+.seg .thumb{position:absolute;top:3px;bottom:3px;left:3px;border-radius:10px;background:var(--chip-on);box-shadow:0 2px 6px rgba(11,46,90,.14);transition:transform var(--t-template) var(--ease),width var(--t-template) var(--ease)}
+.seg button{position:relative;z-index:1;flex:1;min-width:0;padding:8px 4px;border-radius:10px;font:600 13px var(--rounded);color:var(--item);transition:color var(--t-select)}
+.seg button[aria-checked="true"]{color:var(--ink)}
+
+.swatches{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:8px;align-items:center}
+.sw{position:relative;aspect-ratio:1;border-radius:50%;max-width:38px;width:100%;justify-self:center;transition:transform var(--t-select) var(--ease),box-shadow var(--t-select) var(--ease)}
+.sw::after{content:"";position:absolute;inset:-4px;border-radius:50%;box-shadow:0 0 0 2px var(--ring);opacity:0;transform:scale(.9);transition:opacity var(--t-select) var(--ease),transform var(--t-select) var(--ease)}
+.sw[aria-checked="true"]::after{opacity:1;transform:scale(1)}
+.sw[aria-checked="true"]{transform:scale(1.04)}
+.sw .half{position:absolute;inset:0;border-radius:50%;clip-path:polygon(100% 0,100% 100%,0 100%)}
+.sw.custom{background:conic-gradient(#E5484D,#F5A524,#30A46C,#0091FF,#8E4EC6,#E5484D)}
+.sw.custom input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.preset-name{margin-top:8px;color:var(--secondary);font:600 12px var(--rounded);min-height:16px}
+.hexrow{display:flex;gap:8px;align-items:center;margin-top:10px}
+.hexrow label{font:600 12px var(--rounded);color:var(--secondary)}
+.hex{width:108px;padding:7px 10px;border-radius:10px;border:1px solid var(--hair);background:var(--glass-strong);font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;text-transform:uppercase}
+.hex[aria-invalid="true"]{border-color:#C2362B}
+
+.templates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tpl{border-radius:14px;padding:8px;background:var(--glass-strong);box-shadow:inset 0 0 0 1px var(--hair);text-align:center;transition:box-shadow var(--t-select) var(--ease),transform var(--t-select) var(--ease)}
+.tpl[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--ring),0 6px 16px -10px rgba(52,127,229,.8)}
+.tpl:active{transform:scale(.98)}
+.tpl b{display:block;margin-top:6px;font:700 12.5px var(--rounded)}
+.mini{height:62px;border-radius:7px;background:#fff;box-shadow:0 1px 3px rgba(11,46,90,.16);overflow:hidden;position:relative;padding:6px}
+.mini i{display:block;height:4px;border-radius:2px;background:#E3E6EB;margin-top:4px}
+.mini .hd{height:12px;margin:-6px -6px 4px;background:var(--doc-brand)}
+.mini.m{box-shadow:inset 3px 0 0 var(--doc-brand),0 1px 3px rgba(11,46,90,.16);border-radius:9px}
+.mini.m .tot{height:9px;width:55%;margin-left:auto;border-radius:3px;background:var(--doc-brand-tint);margin-top:6px}
+.mini.n{border-radius:0}
+.mini.n .rule{height:1px;background:#17171A;margin:2px 0 6px}
+.mini.n i{background:none;border-bottom:1px solid #E3E6EB;border-radius:0;height:5px}
+
+.fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fontchip{border-radius:14px;padding:10px 6px;background:var(--glass-strong);box-shadow:inset 0 0 0 1px var(--hair);transition:box-shadow var(--t-select) var(--ease)}
+.fontchip[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--ring)}
+.fontchip span{display:block;font-size:22px;font-weight:600;line-height:1.1}
+.fontchip small{display:block;margin-top:4px;font:600 11.5px var(--rounded);color:var(--secondary)}
+
+.toggles{display:grid;gap:2px}
+.tg{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;font:600 14px var(--rounded)}
+.tg+.tg{border-top:.7px solid var(--hair)}
+.switch{position:relative;width:46px;height:28px;flex:none;border-radius:999px;background:rgba(120,120,128,.24);transition:background-color var(--t-select) var(--ease)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform var(--t-select) var(--ease)}
+.switch[aria-checked="true"]{background:#34C759}
+.switch[aria-checked="true"]::after{transform:translateX(18px)}
+.field{width:100%;padding:11px 12px;border-radius:14px;border:1px solid var(--hair);background:var(--glass-strong);font:400 14.5px/1.4 var(--rounded);outline:none;resize:vertical;min-height:70px;transition:border-color var(--t-select),box-shadow var(--t-select)}
+.field:focus{border-color:var(--light);box-shadow:0 0 0 4px rgba(52,127,229,.15)}
+.count{margin-top:6px;text-align:right;color:var(--secondary);font:500 11.5px var(--rounded)}
+details.json{margin-top:12px;font:500 12.5px var(--rounded);color:var(--secondary)}
+details.json summary{cursor:pointer}
+details.json pre{margin:8px 0 0;padding:12px;border-radius:12px;background:var(--chip);color:var(--ink);font:500 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+
+/* ---------- Preview ---------- */
+.preview-col{min-width:0}
+.pv-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.pv-bar .seg{width:220px;max-width:62%}
+.sample{font:700 11px var(--rounded);letter-spacing:.4px;text-transform:uppercase;color:var(--secondary);padding:5px 9px;border-radius:999px;background:var(--chip)}
+.stage{border-radius:24px;padding:18px;overflow:hidden}
+.stage-inner{display:grid}
+.stage-inner>.doc{grid-area:1/1}
+.toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translate(-50%,12px);opacity:0;padding:11px 16px;border-radius:999px;background:rgba(20,20,25,.9);color:#fff;font:600 13.5px var(--rounded);pointer-events:none;transition:opacity var(--t-fade) var(--ease),transform var(--t-fade) var(--ease);z-index:30}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- The document (shared tokens: --doc-*) ---------- */
+.doc{--pad:calc(26px * var(--doc-space));font-family:var(--doc-font);color:#17171A;transition:--doc-brand var(--t-fade) ease,--doc-accent var(--t-fade) ease,--doc-brand-ink var(--t-fade) ease,--doc-brand-tint var(--t-fade) ease,--doc-brand-line var(--t-fade) ease}
+.paper{background:#fff;border-radius:var(--doc-radius);box-shadow:0 1px 2px rgba(11,46,90,.08),0 22px 46px -28px rgba(11,46,90,.45);overflow:hidden;font-size:13px;line-height:1.45}
+.doc.enter .paper{animation:docIn var(--t-template) var(--ease) both}
+.doc.leave{animation:docOut var(--t-fade) ease both;pointer-events:none}
+@keyframes docIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes docOut{to{opacity:0}}
+.d-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:var(--pad);padding-bottom:calc(var(--pad) * .8)}
+.d-id{display:flex;align-items:center;gap:12px;min-width:0}
+.d-logo{height:var(--doc-logo-h);box-sizing:content-box;width:auto;max-width:150px;object-fit:contain;flex:none;transition:height var(--t-template) var(--ease)}
+.d-biz{min-width:0}
+.d-biz b{display:block;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
+.d-biz span{display:block;margin-top:2px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
+.d-meta{text-align:right;flex:none}
+.d-kind{display:block;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.d-no{display:block;margin-top:3px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+.d-meta small{display:block;margin-top:2px;font-size:11px;opacity:.75}
+.d-body{padding:0 var(--pad) var(--pad)}
+.d-parties{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:calc(var(--pad) * .7) 0}
+.lbl{display:block;font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#8A8D94;margin-bottom:3px}
+.d-parties b{display:block;font-size:13px}
+.d-parties span:not(.lbl){display:block;color:#60646C;font-size:12px}
+table.d-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.d-table th{font-size:10px;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:8px 10px;font-weight:700}
+.d-table td{padding:calc(9px * var(--doc-space)) 10px;border-bottom:1px solid #EEF0F3;vertical-align:top}
+.d-table td small{display:block;color:#8A8D94;font-size:11px}
+.d-table .r{text-align:right;white-space:nowrap}
+.d-table tr.cat td{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--doc-brand);padding-top:calc(12px * var(--doc-space));border-bottom:0}
+.d-totals{margin:14px 0 0 auto;width:min(100%,250px)}
+.d-totals div{display:flex;justify-content:space-between;padding:4px 0;color:#60646C}
+.d-totals .grand{margin-top:6px;padding:10px 12px;border-radius:var(--doc-radius);color:#17171A;font-weight:700;font-size:15px}
+.d-sec{margin-top:calc(18px * var(--doc-space))}
+.d-sec h4{margin:0 0 6px;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--doc-brand)}
+.d-sec p,.d-sec li{margin:0;color:#52545A;font-size:12.5px}
+.d-sec ol{margin:0;padding-left:18px}
+.d-box{padding:10px 12px;border-radius:var(--doc-radius);background:#F6F7F9}
+.d-sign{display:flex;gap:14px;margin-top:calc(20px * var(--doc-space))}
+.d-sign div{flex:1;border-top:1px solid #C9CCD2;padding-top:5px;font-size:10.5px;color:#8A8D94}
+.d-foot{margin-top:calc(18px * var(--doc-space));padding-top:10px;border-top:1px solid #EEF0F3;text-align:center;color:#8A8D94;font-size:11px;white-space:pre-wrap}
+
+/* classic: filled header band and table head (the current EasyBid PDF) */
+.doc--classic .d-head{background:var(--doc-brand);color:var(--doc-brand-ink)}
+.doc--classic .d-logo{padding:6px 8px;border-radius:max(4px,var(--doc-radius));background:#fff}
+.doc--classic .d-table th{background:var(--doc-brand);color:var(--doc-brand-ink)}
+.doc--classic .d-totals .grand{background:var(--doc-brand-tint)}
+/* modern: left brand bar, tinted cards, big brand total */
+.doc--modern .paper{box-shadow:inset 6px 0 0 var(--doc-brand),0 1px 2px rgba(11,46,90,.08),0 22px 46px -28px rgba(11,46,90,.45)}
+.doc--modern .d-kind{color:var(--doc-brand)}
+.doc--modern .d-table th{color:var(--doc-brand);border-bottom:2px solid var(--doc-brand-line)}
+.doc--modern .d-parties>div,.doc--modern .d-box{background:var(--doc-brand-tint);border-radius:var(--doc-radius);padding:10px 12px}
+.doc--modern .d-totals .grand{background:var(--doc-brand-tint);color:var(--doc-brand);font-size:21px;flex-direction:column;align-items:flex-end;gap:2px}
+.doc--modern .d-totals .grand span:first-child{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#60646C}
+/* minimal: hairlines, no fills */
+.doc--minimal .d-head{border-bottom:1.5px solid #17171A;margin:0 var(--pad);padding-left:0;padding-right:0}
+.doc--minimal .d-kind{color:#60646C}
+.doc--minimal .d-table th{color:#60646C;border-bottom:1px solid var(--doc-brand-line);padding-left:0}
+.doc--minimal .d-table td{padding-left:0}
+.doc--minimal .d-totals .grand{padding:10px 0;border-top:1.5px solid #17171A;border-radius:0}
+.doc--minimal .d-box{background:none;padding:0}
+.doc--minimal .d-sec h4,.doc--minimal .d-table tr.cat td{color:#17171A}
+.doc--minimal .d-totals .grand span:last-child{color:var(--doc-brand)}
+
+@media (max-width:560px){
+  .panel{padding:4px 14px 14px}
+  .stage{padding:10px;border-radius:20px}
+  .swatches{grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}
+  .d-head{flex-direction:column;gap:10px}
+  .d-meta{text-align:left}
+  .d-parties{grid-template-columns:1fr}
+  .top h1{font-size:24px}
+  .top .btn.ghost{display:none}
+}
+@media (prefers-reduced-motion: reduce){
+  /* No movement: transforms and sizes change instantly, opacity may still fade. */
+  *,*::before,*::after{transition-property:opacity!important;animation:none!important}
+  .doc{transition:none!important}
+  .doc.enter .paper{animation:fadeOnly var(--t-fade) ease both!important}
+  .doc.leave{animation:docOut var(--t-fade) ease both!important}
+  @keyframes fadeOnly{from{opacity:0}to{opacity:1}}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <span class="mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M4.6 20.4V10.2L12 5l7.4 5.2v10.2Z" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg></span>
+    <div class="tt"><h1>Branding</h1><p>Logo, colors and layout for your invoices and estimates</p></div>
+    <button class="btn ghost" id="reset" type="button">Reset</button>
+    <button class="btn" id="save" type="button">Save</button>
+  </header>
+
+  <div class="grid">
+    <section class="panel glass" aria-label="Customize">
+      <div class="group">
+        <div class="gh"><h2 id="logoH">Logo</h2><span id="logoCount"></span></div>
+        <div class="logos" id="logos" role="group" aria-labelledby="logoH"></div>
+        <input type="file" id="file" accept="image/png,image/jpeg" class="sr" tabindex="-1" aria-hidden="true">
+        <p class="drop-hint" id="logoHint">Upload a PNG or JPEG once, then pick it for any document. Drag a file here or tap +.</p>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="sizeH">Logo size</h2></div>
+        <div class="seg" role="radiogroup" aria-labelledby="sizeH" data-key="logoSize" data-options="small:Small,medium:Medium,large:Large"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="brandH">Brand color</h2><span>Header, table and totals</span></div>
+        <div class="swatches" id="brandSw" role="radiogroup" aria-labelledby="brandH"></div>
+        <div class="preset-name" id="presetName" aria-live="polite"></div>
+        <div class="hexrow"><label for="brandHex">Hex</label><input class="hex" id="brandHex" maxlength="7" spellcheck="false" autocomplete="off"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="accentH">Accent</h2><span>Links and highlights</span></div>
+        <div class="swatches" id="accentSw" role="radiogroup" aria-labelledby="accentH"></div>
+        <div class="hexrow"><label for="accentHex">Hex</label><input class="hex" id="accentHex" maxlength="7" spellcheck="false" autocomplete="off"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="tplH">Layout</h2></div>
+        <div class="templates" id="templates" role="radiogroup" aria-labelledby="tplH"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="fontH">Font</h2></div>
+        <div class="fonts" id="fonts" role="radiogroup" aria-labelledby="fontH"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2 id="densH">Spacing</h2></div>
+        <div class="seg" role="radiogroup" aria-labelledby="densH" data-key="density" data-options="comfortable:Comfortable,compact:Compact"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2>Show on documents</h2></div>
+        <div class="toggles" id="toggles"></div>
+      </div>
+      <div class="group">
+        <div class="gh"><h2><label for="footer">Footer</label></h2></div>
+        <textarea class="field" id="footer" maxlength="200" placeholder="Licensed and insured. Thank you for your business."></textarea>
+        <div class="count" id="footerCount">0 / 200</div>
+        <details class="json"><summary>Saved as business_profiles.document_theme</summary><pre id="json"></pre></details>
+      </div>
+    </section>
+
+    <section class="preview-col" aria-label="Live preview">
+      <div class="pv-bar">
+        <div class="seg" role="radiogroup" aria-label="Document" id="kindSeg" data-options="invoice:Invoice,estimate:Estimate"></div>
+        <span class="sample">Sample data</span>
+      </div>
+      <div class="stage glass"><div class="stage-inner" id="stage"></div></div>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/*BEGIN DOCUMENT_THEME (generated by design-tokens/sync.mjs from design-tokens/; do not edit here)*/
+const DocumentTheme = (function () {
+// BEGIN CORE
+function createDocumentTheme(spec) {
+  const D = spec.defaults;
+  const A = spec.allowed;
+  const X = spec.derived;
+  const HEX = /^#[0-9a-f]{6}$/i;
+  const UUID = new RegExp(A.logoIdPattern);
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const pick = (value, list, fallback) => (list.includes(value) ? value : fallback);
+
+  function normalizeColor(value, fallback) {
+    return typeof value === "string" && HEX.test(value.trim()) ? value.trim().toUpperCase() : fallback;
+  }
+
+  // Unknown or invalid fields fall back to defaults; missing show keys are true. Never throws.
+  function normalizeTheme(raw) {
+    const t = isObject(raw) ? raw : {};
+    const show = isObject(t.show) ? t.show : {};
+    const footer = typeof t.footerText === "string" ? t.footerText : "";
+    return {
+      version: 1,
+      template: pick(t.template, A.template, D.template),
+      brandColor: normalizeColor(t.brandColor, D.brandColor),
+      accentColor: normalizeColor(t.accentColor, D.accentColor),
+      font: pick(t.font, A.font, D.font),
+      density: pick(t.density, A.density, D.density),
+      logoId: typeof t.logoId === "string" && UUID.test(t.logoId) ? t.logoId.toLowerCase() : null,
+      logoSize: pick(t.logoSize, A.logoSize, D.logoSize),
+      show: Object.fromEntries(A.showKeys.map((k) => [k, typeof show[k] === "boolean" ? show[k] : true])),
+      footerText: Array.from(footer).slice(0, A.footerTextMax).join(""),
+    };
+  }
+
+  // Same rules as public.document_theme_is_valid in the database: every key is
+  // optional and unknown keys are allowed, but known keys must hold valid values.
+  function isValidTheme(raw) {
+    if (!isObject(raw)) return false;
+    const has = (k) => Object.prototype.hasOwnProperty.call(raw, k);
+    if (has("version") && raw.version !== 1) return false;
+    for (const k of ["template", "font", "density", "logoSize"]) {
+      if (has(k) && !A[k].includes(raw[k])) return false;
+    }
+    for (const k of ["brandColor", "accentColor"]) {
+      if (has(k) && !(typeof raw[k] === "string" && HEX.test(raw[k]))) return false;
+    }
+    if (has("logoId") && raw.logoId !== null && !(typeof raw.logoId === "string" && UUID.test(raw.logoId))) return false;
+    if (has("footerText") && !(typeof raw.footerText === "string" && Array.from(raw.footerText).length <= A.footerTextMax)) return false;
+    if (has("show")) {
+      if (!isObject(raw.show)) return false;
+      for (const k of A.showKeys) if (k in raw.show && typeof raw.show[k] !== "boolean") return false;
+    }
+    return true;
+  }
+
+  // appearance: { businessName?, accent?: legacy, theme?: DocumentTheme }.
+  // A frozen per-document theme wins; otherwise the business default, with the
+  // legacy per-estimate accent (blue/black/gray/green) applied as the brand color.
+  function resolveTheme(appearance, businessDefault) {
+    const a = isObject(appearance) ? appearance : {};
+    if (isObject(a.theme)) return normalizeTheme(a.theme);
+    const base = normalizeTheme(businessDefault);
+    const legacy = typeof a.accent === "string" ? spec.legacyAccents[a.accent] : undefined;
+    return legacy ? { ...base, brandColor: legacy } : base;
+  }
+
+  function rgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function luminance(hex) {
+    const c = rgb(hex).map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function contrastRatio(a, b) {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+  // White text when it reaches WCAG AA (4.5:1) on the brand color, otherwise near-black.
+  function contrastInk(hex) {
+    const color = normalizeColor(hex, D.brandColor);
+    return contrastRatio(X.inkLight, color) >= X.inkThreshold ? X.inkLight : X.inkDark;
+  }
+  // Color at the given alpha composited over white, as an opaque #RRGGBB.
+  function overWhite(hex, alpha) {
+    return "#" + rgb(hex)
+      .map((v) => Math.round(v * alpha + 255 * (1 - alpha)).toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+  }
+
+  function deriveTokens(raw) {
+    const t = normalizeTheme(raw);
+    return {
+      theme: t,
+      brandInk: contrastInk(t.brandColor),
+      brandTint: overWhite(t.brandColor, X.tintAlpha),
+      brandLine: overWhite(t.brandColor, X.lineAlpha),
+      radius: X.radius[t.template],
+      space: X.spacing[t.density],
+      logoHeight: X.logoHeight[t.logoSize],
+      fontStack: X.fontStacks[t.font],
+    };
+  }
+
+  function themeToCssVars(raw) {
+    const k = deriveTokens(raw);
+    return {
+      "--doc-brand": k.theme.brandColor,
+      "--doc-brand-ink": k.brandInk,
+      "--doc-accent": k.theme.accentColor,
+      "--doc-brand-tint": k.brandTint,
+      "--doc-brand-line": k.brandLine,
+      "--doc-font": k.fontStack,
+      "--doc-radius": k.radius + "px",
+      "--doc-space": String(k.space),
+      "--doc-logo-h": k.logoHeight + "px",
+    };
+  }
+
+  function themeStyleText(raw) {
+    return Object.entries(themeToCssVars(raw)).map(([k, v]) => `${k}:${v}`).join(";");
+  }
+
+  function themeClassName(raw) {
+    return "doc doc--" + normalizeTheme(raw).template;
+  }
+
+  function presetFor(raw) {
+    const t = normalizeTheme(raw);
+    return spec.presets.find((p) => p.brand === t.brandColor && p.accent === t.accentColor) || null;
+  }
+
+  return {
+    spec, defaults: D, presets: spec.presets, legacyAccents: spec.legacyAccents,
+    normalizeColor, normalizeTheme, isValidTheme, resolveTheme,
+    contrastRatio, contrastInk, overWhite, deriveTokens, themeToCssVars,
+    themeStyleText, themeClassName, presetFor,
+  };
+}
+// END CORE
+return createDocumentTheme({"name":"EasyBid DocumentTheme","version":1,"defaults":{"version":1,"template":"classic","brandColor":"#1D5297","accentColor":"#347FE5","font":"system","density":"comfortable","logoId":null,"logoSize":"medium","show":{"logo":true,"businessContact":true,"paymentTerms":true,"notes":true,"footer":true},"footerText":""},"allowed":{"version":[1],"template":["classic","modern","minimal"],"font":["system","rounded","serif"],"density":["comfortable","compact"],"logoSize":["small","medium","large"],"showKeys":["logo","businessContact","paymentTerms","notes","footer"],"colorPattern":"^#[0-9A-F]{6}$","logoIdPattern":"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$","footerTextMax":200,"businessNameMax":120},"presets":[{"id":"easybid","name":"EasyBid Blue","brand":"#1D5297","accent":"#347FE5"},{"id":"navy","name":"Navy","brand":"#0B2E5A","accent":"#347FE5"},{"id":"forest","name":"Forest","brand":"#287052","accent":"#3FA374"},{"id":"graphite","name":"Graphite","brand":"#202124","accent":"#60646C"},{"id":"terracotta","name":"Terracotta","brand":"#B4532A","accent":"#E08A4F"},{"id":"plum","name":"Plum","brand":"#5B3A8E","accent":"#8E6CC9"},{"id":"teal","name":"Teal","brand":"#0F6E6E","accent":"#2BA3A3"},{"id":"slate","name":"Slate","brand":"#60646C","accent":"#8A8D94"}],"legacyAccents":{"blue":"#285C9B","black":"#202124","gray":"#60646C","green":"#287052"},"derived":{"inkThreshold":4.5,"inkLight":"#FFFFFF","inkDark":"#17171A","tintAlpha":0.08,"lineAlpha":0.24,"radius":{"classic":5,"modern":10,"minimal":0},"spacing":{"comfortable":1,"compact":0.82},"logoHeight":{"small":36,"medium":52,"large":72},"fontStacks":{"system":"-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Arial, sans-serif","rounded":"ui-rounded, \"SF Pro Rounded\", \"Nunito\", -apple-system, BlinkMacSystemFont, sans-serif","serif":"ui-serif, \"New York\", Georgia, \"Times New Roman\", serif"}},"cssVars":["--doc-brand","--doc-brand-ink","--doc-accent","--doc-brand-tint","--doc-brand-line","--doc-font","--doc-radius","--doc-space","--doc-logo-h"],"motion":{"selectMs":180,"crossFadeMs":240,"templateMs":220,"templateShiftPx":4,"easing":"cubic-bezier(.2,.8,.2,1)"}});
+})();
+/*END DOCUMENT_THEME*/
+
+const T = DocumentTheme;
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+
+/* Example logos (clearly sample marks, drawn inline). */
+function sampleLogo(svg) { return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); }
+const SAMPLE_LOGOS = [
+  { id: "6a1f3c2e-0b7d-4c55-9a51-2f7e8d1b0a01", name: "Northside mark", sample: true, src: sampleLogo('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 48"><rect x="2" y="6" width="36" height="36" rx="9" fill="#1D5297"/><path d="M11 33V20l9-7 9 7v13" fill="none" stroke="#fff" stroke-width="3.4" stroke-linejoin="round"/><text x="46" y="23" font-family="Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#17171A">NORTHSIDE</text><text x="46" y="38" font-family="Helvetica,Arial,sans-serif" font-size="10" fill="#60646C">BUILDERS</text></svg>') },
+  { id: "6a1f3c2e-0b7d-4c55-9a51-2f7e8d1b0a02", name: "Monogram", sample: true, src: sampleLogo('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#287052"/><text x="24" y="31" text-anchor="middle" font-family="Georgia,serif" font-size="21" font-weight="700" fill="#fff">NB</text></svg>') },
+  { id: "6a1f3c2e-0b7d-4c55-9a51-2f7e8d1b0a03", name: "Wordmark", sample: true, src: sampleLogo('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 40"><path d="M6 30 18 8l12 22" fill="none" stroke="#B4532A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><text x="38" y="27" font-family="Helvetica,Arial,sans-serif" font-size="17" font-weight="800" fill="#17171A" letter-spacing="-.5">northside</text></svg>') },
+];
+const MAX_LOGOS = 6;
+const MAX_BYTES = 5 * 1024 * 1024;
+
+const SAMPLE = {
+  business: { name: "Northside Builders", phone: "(555) 010-0142", email: "hello@northside.example", website: "northside.example", license: "LIC-000000" },
+  client: { name: "Jordan Rivera", address: "48 Maple Ave, Springfield" },
+  project: "Primary bath remodel",
+  invoice: {
+    number: "INV-1042", issued: "Dec 13, 2026", due: "Dec 28, 2026",
+    items: [
+      { name: "Demolition and haul-away", note: "Tub, surround and vanity", qty: 1, unit: "job", price: 1850 },
+      { name: "Porcelain floor tile, installed", note: "12 × 24 in, matte", qty: 180, unit: "sq ft", price: 14.5 },
+      { name: "Vanity and fixture install", note: "Customer-supplied vanity", qty: 1, unit: "job", price: 1240 },
+    ],
+    taxRate: 0.06, terms: "Net 15. A 50% deposit schedules the work.", notes: "Thank you! Final walkthrough is booked for Dec 20.",
+  },
+  estimate: {
+    number: "EST-2031", issued: "Dec 13, 2026", valid: "Valid until Jan 12, 2027",
+    groups: [
+      { cat: "Demolition", items: [{ name: "Remove tub and surround", qty: 1, unit: "job", price: 950 }, { name: "Haul-away and disposal", qty: 1, unit: "load", price: 420 }] },
+      { cat: "Tile", items: [{ name: "Porcelain wall tile to ceiling", qty: 180, unit: "sq ft", price: 14.5 }, { name: "Shower pan and waterproofing", qty: 1, unit: "job", price: 1380 }] },
+    ],
+    plan: ["Protect floors and set up dust walls", "Demo, inspect framing, waterproof", "Tile, fixtures and final clean"],
+    terms: "30% to schedule, 40% at tile start, 30% on completion.", notes: "Price holds for 30 days. Permit fees are not included.",
+  },
+};
+
+const state = {
+  theme: T.normalizeTheme({ logoId: SAMPLE_LOGOS[0].id }),
+  logos: SAMPLE_LOGOS.slice(),
+  kind: "invoice",
+};
+
+/* ---------- Document preview ---------- */
+function contactLine(t) {
+  if (!t.show.businessContact) return "";
+  const b = SAMPLE.business;
+  return [b.phone, b.email, b.website, "Lic. " + b.license].join(" · ");
+}
+function docHTML(t, kind) {
+  const logo = t.show.logo && t.logoId ? state.logos.find((l) => l.id === t.logoId) : null;
+  const b = SAMPLE.business;
+  const isInv = kind === "invoice";
+  const d = isInv ? SAMPLE.invoice : SAMPLE.estimate;
+  let rows = "", subtotal = 0;
+  if (isInv) {
+    for (const it of d.items) { const amt = it.qty * it.price; subtotal += amt; rows += `<tr><td>${esc(it.name)}<small>${esc(it.note)}</small></td><td class="r">${it.qty} ${esc(it.unit)}</td><td class="r">${money(amt)}</td></tr>`; }
+  } else {
+    for (const g of d.groups) {
+      rows += `<tr class="cat"><td colspan="3">${esc(g.cat)}</td></tr>`;
+      for (const it of g.items) { const amt = it.qty * it.price; subtotal += amt; rows += `<tr><td>${esc(it.name)}</td><td class="r">${it.qty} ${esc(it.unit)}</td><td class="r">${money(amt)}</td></tr>`; }
+    }
+  }
+  const tax = isInv ? subtotal * d.taxRate : 0;
+  const markup = isInv ? 0 : subtotal * 0.12;
+  const total = subtotal + tax + markup;
+  const contact = contactLine(t);
+  return `<div class="paper">
+    <header class="d-head">
+      <div class="d-id">${logo ? `<img class="d-logo" src="${esc(logo.src)}" alt="${esc(logo.name)}">` : ""}
+        <div class="d-biz"><b>${esc(b.name)}</b>${contact ? `<span>${esc(contact)}</span>` : ""}</div></div>
+      <div class="d-meta"><span class="d-kind">${isInv ? "Invoice" : "Estimate"}</span><span class="d-no">${esc(d.number)}</span>
+        <small>Issued ${esc(d.issued)}</small><small>${isInv ? "Due " + esc(d.due) : esc(d.valid)}</small></div>
+    </header>
+    <div class="d-body">
+      <div class="d-parties"><div><span class="lbl">${isInv ? "Bill to" : "Prepared for"}</span><b>${esc(SAMPLE.client.name)}</b><span>${esc(SAMPLE.client.address)}</span></div>
+        <div><span class="lbl">Project</span><b>${esc(SAMPLE.project)}</b><span>${isInv ? "Progress billing" : "Scope and pricing"}</span></div></div>
+      <table class="d-table"><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="d-totals"><div><span>Subtotal</span><span>${money(subtotal)}</span></div>
+        ${isInv ? `<div><span>Tax 6%</span><span>${money(tax)}</span></div>` : `<div><span>Markup 12%</span><span>${money(markup)}</span></div>`}
+        <div class="grand"><span>${isInv ? "Total due" : "Estimate total"}</span><span>${money(total)}</span></div></div>
+      ${!isInv ? `<div class="d-sec"><h4>Project plan</h4><ol>${d.plan.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>` : ""}
+      ${t.show.notes ? `<div class="d-sec"><h4>Notes</h4><p class="d-box">${esc(d.notes)}</p></div>` : ""}
+      ${t.show.paymentTerms ? `<div class="d-sec"><h4>Payment terms</h4><p class="d-box">${esc(d.terms)}</p></div>` : ""}
+      ${!isInv ? `<div class="d-sign"><div>Client approval</div><div>Date</div></div>` : ""}
+      ${t.show.footer && t.footerText.trim() ? `<footer class="d-foot">${esc(t.footerText.trim())}</footer>` : ""}
+    </div></div>`;
+}
+
+let current = null, lastTemplate = null, lastKind = null;
+function applyVars(el, t) {
+  for (const [k, v] of Object.entries(T.themeToCssVars(t))) el.style.setProperty(k, v);
+  el.className = T.themeClassName(t);
+  el.dataset.density = t.density;
+  el.dataset.font = t.font;
+}
+function renderPreview() {
+  const t = state.theme;
+  const stage = $("stage");
+  const swap = current && (t.template !== lastTemplate || state.kind !== lastKind);
+  if (!current || swap) {
+    const next = document.createElement("div");
+    applyVars(next, t);
+    next.innerHTML = docHTML(t, state.kind);
+    next.setAttribute("aria-label", (state.kind === "invoice" ? "Invoice" : "Estimate") + " preview");
+    if (current) {
+      const old = current;
+      old.classList.add("leave");
+      old.setAttribute("aria-hidden", "true");
+      const done = () => old.remove();
+      old.addEventListener("animationend", done, { once: true });
+      setTimeout(done, 400);
+      next.classList.add("enter");
+    }
+    stage.append(next);
+    current = next;
+  } else {
+    applyVars(current, t);
+    current.innerHTML = docHTML(t, state.kind);
+  }
+  if (swap) current.classList.add("enter");
+  lastTemplate = t.template; lastKind = state.kind;
+  $("json").textContent = JSON.stringify(t, null, 2);
+}
+
+/* ---------- Controls ---------- */
+function setTheme(patch) {
+  state.theme = T.normalizeTheme({ ...state.theme, ...patch, show: { ...state.theme.show, ...(patch.show || {}) } });
+  syncControls();
+  renderPreview();
+}
+
+function buildSeg(seg, current, onPick) {
+  const opts = seg.dataset.options.split(",").map((p) => p.split(":"));
+  seg.innerHTML = `<span class="thumb" aria-hidden="true"></span>` + opts.map(([v, l]) => `<button type="button" role="radio" data-v="${v}">${esc(l)}</button>`).join("");
+  seg.querySelectorAll("button").forEach((b) => (b.onclick = () => onPick(b.dataset.v)));
+  seg.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    const btns = [...seg.querySelectorAll("button")];
+    const i = btns.findIndex((b) => b.getAttribute("aria-checked") === "true");
+    const n = btns[(i + (e.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length];
+    n.click(); n.focus(); e.preventDefault();
+  });
+}
+function markSeg(seg, value) {
+  const btns = [...seg.querySelectorAll("button")];
+  const i = Math.max(0, btns.findIndex((b) => b.dataset.v === value));
+  btns.forEach((b, k) => { b.setAttribute("aria-checked", String(k === i)); b.tabIndex = k === i ? 0 : -1; });
+  const thumb = seg.querySelector(".thumb");
+  thumb.style.width = `calc((100% - 6px) / ${btns.length})`;
+  thumb.style.transform = `translateX(${i * 100}%)`;
+}
+
+function swatchRow(el, key, list, customLabel) {
+  el.innerHTML = list.map((p) => `<button type="button" role="radio" class="sw" data-hex="${p.hex}" aria-label="${esc(p.label)}" style="background:${p.hex}">${p.second ? `<span class="half" style="background:${p.second}"></span>` : ""}</button>`).join("")
+    + `<span class="sw custom" role="radio" aria-label="${esc(customLabel)}"><input type="color" aria-label="${esc(customLabel)}"></span>`;
+  el.querySelectorAll("button.sw").forEach((b) => (b.onclick = () => {
+    if (key === "brandColor") {
+      const p = T.presets.find((x) => x.brand === b.dataset.hex);
+      setTheme(p ? { brandColor: p.brand, accentColor: p.accent } : { brandColor: b.dataset.hex });
+    } else setTheme({ [key]: b.dataset.hex });
+  }));
+  el.querySelector("input[type=color]").oninput = (e) => setTheme({ [key]: e.target.value });
+}
+
+function syncControls() {
+  const t = state.theme;
+  // logo library
+  $("logos").querySelectorAll("[data-logo]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.logo || null) === t.logoId)));
+  // segs
+  document.querySelectorAll(".seg[data-key]").forEach((s) => markSeg(s, t[s.dataset.key]));
+  markSeg($("kindSeg"), state.kind);
+  // swatches
+  for (const [id, key] of [["brandSw", "brandColor"], ["accentSw", "accentColor"]]) {
+    let matched = false;
+    $(id).querySelectorAll("button.sw").forEach((b) => { const on = b.dataset.hex === t[key] && (key !== "brandColor" || !!T.presetFor(t)); b.setAttribute("aria-checked", String(on)); matched ||= on; });
+    const custom = $(id).querySelector(".sw.custom");
+    custom.setAttribute("aria-checked", String(!matched));
+    custom.style.background = matched ? "" : t[key];
+    custom.querySelector("input").value = t[key].toLowerCase();
+  }
+  const preset = T.presetFor(t);
+  $("presetName").textContent = preset ? preset.name : "Custom color";
+  for (const [id, key] of [["brandHex", "brandColor"], ["accentHex", "accentColor"]]) {
+    if (document.activeElement !== $(id)) { $(id).value = t[key]; $(id).removeAttribute("aria-invalid"); }
+  }
+  $("templates").querySelectorAll(".tpl").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.v === t.template)));
+  $("templates").style.cssText = Object.entries(T.themeToCssVars(t)).map(([k, v]) => `${k}:${v}`).join(";");
+  $("fonts").querySelectorAll(".fontchip").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.v === t.font)));
+  $("toggles").querySelectorAll(".switch").forEach((b) => b.setAttribute("aria-checked", String(t.show[b.dataset.k])));
+  if (document.activeElement !== $("footer")) $("footer").value = t.footerText;
+  $("footerCount").textContent = `${Array.from(t.footerText).length} / 200`;
+}
+
+function renderLogos() {
+  const t = state.theme;
+  const full = state.logos.length >= MAX_LOGOS;
+  $("logos").innerHTML = `<button type="button" class="logo-tile" data-logo="" aria-pressed="${!t.logoId}"><span class="tile-lbl">No logo</span></button>`
+    + state.logos.map((l) => `<div class="logo-tile" role="button" tabindex="0" data-logo="${l.id}" aria-pressed="${t.logoId === l.id}" aria-label="${esc(l.name)}${l.sample ? " (sample)" : ""}">
+        <img src="${esc(l.src)}" alt="">${l.sample ? "" : `<button type="button" class="del" data-del="${l.id}" aria-label="Delete ${esc(l.name)}"><svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg></button>`}</div>`).join("")
+    + `<button type="button" class="logo-tile add" id="addLogo" aria-label="Upload logo" aria-disabled="${full}"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>`;
+  $("logoCount").textContent = `${state.logos.length} of ${MAX_LOGOS}`;
+  $("logos").querySelectorAll("[data-logo]").forEach((el) => {
+    const pick = () => setTheme({ logoId: el.dataset.logo || null, show: { logo: true } });
+    el.addEventListener("click", (e) => { if (!e.target.closest(".del")) pick(); });
+    el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); pick(); } });
+  });
+  $("logos").querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
+    const id = b.dataset.del;
+    state.logos = state.logos.filter((l) => l.id !== id);
+    if (state.theme.logoId === id) state.theme = T.normalizeTheme({ ...state.theme, logoId: null });
+    renderLogos(); syncControls(); renderPreview(); toast("Logo deleted");
+  }));
+  $("addLogo").onclick = () => { if (state.logos.length >= MAX_LOGOS) return hint("You can keep 6 logos. Delete one to add another.", true); $("file").click(); };
+}
+
+function hint(text, isErr) { const h = $("logoHint"); h.textContent = text; h.classList.toggle("err", !!isErr); }
+
+function addLogoFile(file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg)$/.test(file.type)) return hint("Use a PNG or JPEG file.", true);
+  if (file.size > MAX_BYTES) return hint("That file is over 5 MB. Try a smaller export.", true);
+  if (state.logos.length >= MAX_LOGOS) return hint("You can keep 6 logos. Delete one to add another.", true);
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const logo = { id: uuid(), name: file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Logo", src: reader.result, width: img.naturalWidth, height: img.naturalHeight };
+      state.logos.push(logo);
+      renderLogos();
+      setTheme({ logoId: logo.id, show: { logo: true } });
+      hint(`Added “${logo.name}” (${logo.width} × ${logo.height}). It's selected for your documents.`);
+    };
+    img.onerror = () => hint("That image couldn't be read. Try another PNG or JPEG.", true);
+    img.src = reader.result;
+  };
+  reader.onerror = () => hint("That file couldn't be read.", true);
+  reader.readAsDataURL(file);
+}
+
+let toastTimer;
+function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), 1800); }
+
+function init() {
+  renderLogos();
+  $("file").onchange = (e) => { addLogoFile(e.target.files?.[0]); e.target.value = ""; };
+  const lg = $("logos");
+  lg.addEventListener("dragover", (e) => { e.preventDefault(); lg.classList.add("drag"); });
+  lg.addEventListener("dragleave", () => lg.classList.remove("drag"));
+  lg.addEventListener("drop", (e) => { e.preventDefault(); lg.classList.remove("drag"); addLogoFile(e.dataTransfer.files?.[0]); });
+
+  document.querySelectorAll(".seg[data-key]").forEach((s) => buildSeg(s, state.theme[s.dataset.key], (v) => setTheme({ [s.dataset.key]: v })));
+  buildSeg($("kindSeg"), state.kind, (v) => { state.kind = v; syncControls(); renderPreview(); });
+
+  swatchRow($("brandSw"), "brandColor", T.presets.map((p) => ({ hex: p.brand, second: p.accent, label: p.name })), "Custom brand color");
+  const accents = [...new Set(T.presets.map((p) => p.accent))].slice(0, 8);
+  swatchRow($("accentSw"), "accentColor", accents.map((h) => ({ hex: h, label: "Accent " + h })), "Custom accent color");
+  for (const [id, key] of [["brandHex", "brandColor"], ["accentHex", "accentColor"]]) {
+    $(id).addEventListener("input", (e) => {
+      let v = e.target.value.trim(); if (v && v[0] !== "#") v = "#" + v;
+      const ok = /^#[0-9a-f]{6}$/i.test(v);
+      e.target.setAttribute("aria-invalid", String(!ok && v.length >= 7));
+      if (ok) setTheme({ [key]: v });
+    });
+    $(id).addEventListener("blur", () => syncControls());
+  }
+
+  const tpls = [["classic", "Classic", `<div class="mini"><div class="hd"></div><i style="width:60%"></i><i></i><i style="width:80%"></i></div>`],
+    ["modern", "Modern", `<div class="mini m"><i style="width:50%"></i><i></i><i style="width:75%"></i><div class="tot"></div></div>`],
+    ["minimal", "Minimal", `<div class="mini n"><i style="width:45%;border:0;background:#E3E6EB;height:4px;border-radius:2px"></i><div class="rule"></div><i></i><i></i></div>`]];
+  $("templates").innerHTML = tpls.map(([v, l, m]) => `<button type="button" role="radio" class="tpl" data-v="${v}">${m}<b>${l}</b></button>`).join("");
+  $("templates").querySelectorAll(".tpl").forEach((b) => (b.onclick = () => setTheme({ template: b.dataset.v })));
+
+  const stacks = T.spec.derived.fontStacks;
+  $("fonts").innerHTML = [["system", "System"], ["rounded", "Rounded"], ["serif", "Serif"]]
+    .map(([v, l]) => `<button type="button" role="radio" class="fontchip" data-v="${v}"><span style="font-family:${esc(stacks[v])}">Aa</span><small>${l}</small></button>`).join("");
+  $("fonts").querySelectorAll(".fontchip").forEach((b) => (b.onclick = () => setTheme({ font: b.dataset.v })));
+
+  const labels = { logo: "Logo", businessContact: "Business contact", paymentTerms: "Payment terms", notes: "Notes", footer: "Footer" };
+  $("toggles").innerHTML = T.spec.allowed.showKeys.map((k) => `<div class="tg"><span id="tg-${k}">${labels[k]}</span><button type="button" class="switch" role="switch" data-k="${k}" aria-labelledby="tg-${k}"></button></div>`).join("");
+  $("toggles").querySelectorAll(".switch").forEach((b) => (b.onclick = () => setTheme({ show: { [b.dataset.k]: b.getAttribute("aria-checked") !== "true" } })));
+
+  $("footer").addEventListener("input", (e) => setTheme({ footerText: e.target.value }));
+  $("reset").onclick = () => { state.theme = T.normalizeTheme({}); syncControls(); renderPreview(); toast("Back to EasyBid defaults"); };
+  $("save").onclick = () => toast("Saved as your business default (demo)");
+
+  syncControls();
+  renderPreview();
+}
+init();
+</script>
+</body>
+</html>

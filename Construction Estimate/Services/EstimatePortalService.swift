@@ -33,9 +33,17 @@ enum EstimatePortalService {
             throw EstimatePortalError.estimateNotSynced
         }
 
-        struct AppearancePatch: Encodable { let appearance: EstimateAppearance }
+        // The portal renders the frozen theme saved here, so the client sees
+        // the same branding as the PDF even if the business default changes.
+        struct AppearancePatch: Encodable { let appearance: DocumentAppearance }
+        var appearance = estimate.appearance ?? DocumentAppearance(
+            businessName: BusinessSettingsStore.shared.profile.businessName
+        )
+        if appearance.theme == nil {
+            appearance.theme = estimate.appearance.resolvedTheme(businessDefault: BrandingStore.shared.defaultTheme)
+        }
         try await supabase.from("estimates")
-            .update(AppearancePatch(appearance: estimate.appearance ?? EstimateAppearance()))
+            .update(AppearancePatch(appearance: appearance))
             .eq("id", value: estimateID.uuidString)
             .execute()
 
