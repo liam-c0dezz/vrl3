@@ -172,3 +172,49 @@ Contract changes: post in Log first; JSON file (A) is the source of truth; B mir
 - For the Debugger: (1) can't compile here — review isolation: `DocumentTheme` & enums are `nonisolated` + Sendable, `UIColor(hex:)` is `nonisolated`; everything else default MainActor. (2) `invoices.appearance` is written in a separate update only when non-nil, so invoice saves don't break before the migration runs. (3) Footer/businessName truncate by Unicode scalars to match Postgres `char_length`. (4) Dead PDF helpers (`drawInvoiceDescription`, etc.) left in place per §7 (owner decides). (5) Invoice `termsAndConditions` is still not drawn in the invoice PDF (pre-existing); `show.paymentTerms` hides the invoice payment-methods box and the estimate payment terms.
 
 **Coordinator (final)** — Debugger's final report: every §6 check PASS, no fixes needed (it then hit a usage limit before posting here, so this entry closes it out). Coordinator follow-ups: PDF footer (y ≥ pageHeight-36) cannot overlap content (ensureSpace stops content at pageHeight-48) — no change; BrandingRepository now maps the database's "up to 6 logos" refusal to the friendly `libraryFull` message. Re-ran: design-token tests 7/7, `sync.mjs --check` all ok (incl. Swift parity), tree-sitter 0 new parse errors across 14 Swift files (only the baseline test-file quirk), Translations-es.json valid (1021 keys), SQL migration + test pass on a fresh PG16. Not verified here: an Xcode build and the Swift unit tests (no Xcode), `deno check` (no Deno), the SQL test against the real database's full table definitions.
+
+---
+## PLAN v1.1 — phone-first, more options, proper formatting (Coordinator, 2026-12-14)
+Owner's request: "optimize it for phone, add some more options, employ proper formatting".
+Same rules as before (no push to main, no commits by agents, stay in your files, post in Log). Contract stays `version: 1`; every new key is OPTIONAL and its default reproduces today's output exactly, so nothing saved changes. `document-theme.json` remains the source of truth (Builder A edits it first, Builder B mirrors; `sync.mjs --check` must cover the new keys).
+
+### A. New theme keys
+| key | type | default | allowed / meaning |
+|---|---|---|---|
+| `logoPosition` | string | `"left"` | `left`, `center`, `right` (letterhead logo placement) |
+| `tableStyle` | string | `"lines"` | `lines` (hairline rows, today), `striped` (brand-tint zebra rows), `boxed` (bordered cells, rounded outer) |
+| `textSize` | string | `"medium"` | `small` ×0.92, `medium` ×1, `large` ×1.08 (applied to all document text) |
+| `paperSize` | string | `"letter"` | `letter` 612×792 pt, `a4` 595×842 pt (PDF page; web preview aspect ratio) |
+| `dateFormat` | string | `"medium"` | `medium` Dec 14, 2026 · `long` December 14, 2026 · `numericUS` 12/14/2026 · `numericEU` 14/12/2026 · `iso` 2026-12-14 (month names follow the app language) |
+| `currencyDisplay` | string | `"symbol"` | `symbol` $1,234.50 · `code` USD 1,234.50 |
+| `decimals` | string | `"always"` | `always` two decimals · `auto` drop ".00" on whole amounts (any non-whole amount keeps 2) |
+| `labels` | object | `{"estimate":"Estimate","invoice":"Invoice"}` | each a trimmed string 1–30 chars; blank/invalid → default (e.g. "Quote", "Proposal", "Tax Invoice") |
+| `signatureLine` | bool | `false` | adds "Accepted by ____ Date ____" (estimate) / "Signature ____" (invoice) above the footer |
+| `show.pageNumbers` | bool | `true` | "Page 1 of 2" in the footer area (PDF; web preview shows "Page 1 of 1") |
+| `show.itemDescriptions` | bool | `true` | line-item description/note under the item name |
+| `show.unitPrices` | bool | `true` | Qty and Unit price columns (off = description + Amount only) |
+Normalization as before: invalid → default; missing `show` keys → true; never throw. SQL `document_theme_is_valid` must validate these too (edit the existing, not-yet-deployed migration `20261213120000_document_branding.sql`; keep "unknown keys allowed").
+
+### B. Proper formatting (all renderers: iOS PDF + in-app preview, portal, dashboard preview, studio demo)
+- Money: thousands separators, currency per `currencyDisplay`, decimals per `decimals`; negatives as "−$100.00" (U+2212) for discounts; never "$-".
+- Quantities: up to 2 decimals, trailing zeros removed (1, 1.5, 2.25), then unit ("120 sq ft").
+- Numbers right-aligned in their columns with tabular figures; headers "Description · Qty · Unit price · Amount".
+- Totals block right-aligned: Subtotal, Discount (if any), Markup/Contingency (estimates) or Tax with its rate "Tax (6%)" (invoices), then a hairline and the emphasized total ("Total due" / "Estimate total"); amount column widths aligned with the table.
+- Dates per `dateFormat`; labels "Issued", "Due"; document number tabular.
+- Long names wrap (never overflow/clip); address/contact lines separated with " · " only when both sides exist.
+- Same formatting helpers on each platform: JS in `design-tokens/document-theme.mjs` (`formatMoney`, `formatQuantity`, `formatDate`), Swift in `DocumentTheme.swift` (`DocumentFormat`). Add tests for them.
+
+### C. Phone-first UI
+- Studio demo + dashboard Branding sheet (Builder A) and iOS BrandingStudioView/DocumentThemePicker (Builder B):
+  - Sections become tabs: **Logo · Colors · Layout · Format · Content** — a sticky, horizontally scrollable segmented bar; one section visible at a time (keep wide screens two-column: preview left, controls right).
+  - Preview on phones: a compact, scaled FULL-page thumbnail (whole document visible, not a cropped header), Invoice/Estimate switch, tap → full-screen preview with paging for multi-page. No preview hogging more than ~38% of the viewport height.
+  - Sticky bottom action bar with Save (and Reset to EasyBid default) respecting the safe area; Save shows a calm saved state.
+  - 44 pt/px minimum touch targets, 16 px inputs (no iOS zoom), no horizontal scroll at 320–430 px, works with Dynamic Type / large text (iOS).
+  - Remove developer-facing text from the UI (e.g. "Saved as business_profiles.document_theme").
+- Motion stays: 160–220 ms selections, 240 ms cross-fades, no bounce; Reduce Motion → fades only.
+
+### D. Ownership (same split as v1)
+- Builder A: `design-tokens/**`, the migration + SQL test, `estimate-portal/**`, `docs/previews/**` (studio demo, dashboard src + rebuild + dashboard-test.js).
+- Builder B: every `Construction Estimate/**` file from v1 §5 (+ `Construction EstimateTests/…`, Translations-es.json).
+### E. Debugger checks (add to v1 §6)
+Token + formatting tests; Swift/JSON parity incl. new keys; SQL test incl. new keys; portal tests; Playwright at 320/375/390/430 px and desktop (no horizontal scroll, tabs work, preview shows the whole page, sticky Save visible, every new control changes the preview, formatting examples render exactly as in §B); Swift parse + L()/Spanish check.
