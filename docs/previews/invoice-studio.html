@@ -30,6 +30,8 @@ body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
 [hidden]{display:none!important}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}
+label:focus-within{outline:3px solid #7FB0F5;outline-offset:2px}
 :focus-visible{outline:3px solid #7FB0F5;outline-offset:2px}
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:inset 0 1px 0 var(--glass-edge),inset 0 0 0 1px rgba(255,255,255,.45),var(--shadow)}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glass{background:rgba(255,255,255,.9)}}
@@ -529,17 +531,17 @@ function panePay() {
   return `<section class="card glass"><h2>Payment methods</h2><div id="pmList">${d.payments.map(p => `<div class="item" data-pm="${p.id}"><div class="top-line"><select class="field" data-p="type" aria-label="Payment method">${PAYMENT_TYPES.map(x => `<option ${x === p.type ? "selected" : ""}>${x}</option>`).join("")}</select><button class="iconbtn" type="button" data-pdel="${p.id}" aria-label="Remove payment method">${svg("trash")}</button></div><input class="field" style="margin-top:8px" data-p="details" value="${esc(p.details)}" placeholder="Enter details" aria-label="Payment details"></div>`).join("")}</div>
       <button class="add" type="button" id="addPm">${svg("plus", 18)} Add payment method</button></section>
     <section class="card glass"><h2>Before &amp; after</h2>${sw("doc.render.include", d.render.include, "Include with invoice")}
-      <div class="grid2" style="margin-top:8px">${["before", "after"].map(k => `<label class="logo-tile" style="height:110px;cursor:pointer">${d.render[k] ? `<img src="${d.render[k]}" alt="${k}">` : `<span>${k === "before" ? "Before photo" : "After photo"}</span>`}<input type="file" accept="image/*" data-render="${k}" hidden></label>`).join("")}</div>
+      <div class="grid2" style="margin-top:8px">${["before", "after"].map(k => `<label class="logo-tile" style="height:110px;cursor:pointer">${d.render[k] ? `<img src="${d.render[k]}" alt="${k}">` : `<span>${k === "before" ? "Before photo" : "After photo"}</span>`}<input type="file" accept="image/*" data-render="${k}" class="vh" aria-label="${k === "before" ? "Before photo" : "After photo"}"></label>`).join("")}</div>
       <p class="note">Your client will see both images.</p></section>
     <section class="card glass"><h2>Attachments</h2>${d.attachments.map(a => `<div class="row"><span class="lbl">${esc(a.name)} <span class="note" style="margin:0">· ${(a.size / 1024).toFixed(0)} KB</span></span><button class="iconbtn" type="button" data-adel="${a.id}" aria-label="Remove ${esc(a.name)}">${svg("x", 16)}</button></div>`).join("")}
-      <label class="add" style="cursor:pointer">${svg("plus", 18)} Add files<input type="file" multiple id="attIn" hidden></label></section>`;
+      <label class="add" style="cursor:pointer">${svg("plus", 18)} Add files<input type="file" multiple id="attIn" class="vh" aria-label="Add files"></label></section>`;
 }
 function paneStyle() {
   const t = state.theme, preset = PRESETS.find(p => p.brand === t.brandColor && p.accent === t.accentColor);
   return `<section class="card glass"><h2>Logo</h2><div class="logos">
       <button type="button" class="logo-tile" data-logo="" aria-pressed="${!t.logoId}">No logo</button>
       ${state.logos.map(l => `<div style="position:relative"><button type="button" class="logo-tile" style="width:100%" data-logo="${l.id}" aria-pressed="${t.logoId === l.id}" aria-label="Use ${esc(l.name)}"><img src="${l.src}" alt=""></button><button class="del" type="button" data-ldel="${l.id}" aria-label="Delete ${esc(l.name)}">${svg("x", 12)}</button></div>`).join("")}
-      ${state.logos.length < 6 ? `<label class="logo-tile" style="cursor:pointer;color:var(--accent)">${svg("plus", 22)}<input type="file" accept="image/png,image/jpeg,image/svg+xml" id="logoIn" hidden></label>` : ""}</div>
+      ${state.logos.length < 6 ? `<label class="logo-tile" style="cursor:pointer;color:var(--accent)">${svg("plus", 22)}<input type="file" accept="image/png,image/jpeg,image/svg+xml" id="logoIn" class="vh" aria-label="Upload a logo"></label>` : ""}</div>
       <p class="note">Upload a logo once (PNG keeps transparency), then pick it for any document. Up to 6.</p>
       <label class="fl">Logo size</label>${seg("logoSize", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], t.logoSize)}
       <label class="fl">Logo position</label>${seg("logoPosition", [["left", "Left"], ["center", "Center"], ["right", "Right"]], t.logoPosition)}</section>
@@ -586,6 +588,11 @@ function placeThumb() { const segEl = $("kindSeg"), b = segEl.querySelector(`[da
 const getPath = p => { const parts = p.split("."); let o = parts[0] === "doc" ? doc() : state; for (const k of parts.slice(parts[0] === "doc" ? 1 : 0, -1)) o = o[k]; return [o, parts[parts.length - 1]]; };
 
 /* ============ Events ============ */
+// Keep the description's selection when a formatting button is pressed (a tap would otherwise move focus away first).
+let richRange = null;
+document.addEventListener("selectionchange", () => { const sel = getSelection(), r = $("rich"); if (r && sel.rangeCount && r.contains(sel.anchorNode)) richRange = sel.getRangeAt(0).cloneRange(); });
+document.addEventListener("pointerdown", e => { if (e.target.closest("[data-cmd]")) e.preventDefault(); });
+document.addEventListener("mousedown", e => { if (e.target.closest("[data-cmd]")) e.preventDefault(); });
 document.addEventListener("click", e => {
   const fr = e.target.closest("#frame");
   if (fr) { zoomed = !zoomed; fitPaper(); const h = $("pageHint"); if (h) h.textContent = (state.theme.paperSize === "a4" ? "A4" : "US Letter") + (zoomed ? " · Actual size, tap to fit" : " · Tap the page to zoom"); return; }
@@ -605,7 +612,7 @@ document.addEventListener("click", e => {
   if (el.dataset.pdel) { const d = doc(); d.payments = d.payments.filter(p => p.id !== el.dataset.pdel); render(false); return; }
   if (el.id === "addPm") { const d = doc(); const used = new Set(d.payments.map(p => p.type)); d.payments.push({ id: uid(), type: PAYMENT_TYPES.find(x => !used.has(x)) || "Cash", details: "" }); render(false); return; }
   if (el.dataset.adel) { const d = doc(); d.attachments = d.attachments.filter(a => a.id !== el.dataset.adel); render(false); return; }
-  if (el.dataset.cmd) { $("rich").focus(); document.execCommand(el.dataset.cmd, false); doc().description = sanitizeRich($("rich").innerHTML); refreshPreviewOnly(); return; }
+  if (el.dataset.cmd) { $("rich").focus(); if (richRange && $("rich").contains(richRange.startContainer)) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(richRange); } document.execCommand(el.dataset.cmd, false); doc().description = sanitizeRich($("rich").innerHTML); refreshPreviewOnly(); return; }
   if (el.id === "saveBtn") { persist(); toast("Saved"); return; }
   if (el.id === "sendBtn") { if (!state.client.name.trim()) { toast("Add a client before sending"); state.tab = "details"; render(); return; } if (window.matchMedia("(min-width:900px)").matches) { window.print(); } else if (state.tab !== "preview") { state.tab = "preview"; render(); } else { window.print(); } return; }
   if (el.id === "resetBtn") { if (confirm("Reset the studio to the EasyBid example? Your changes in this browser will be cleared.")) { state = freshState(); render(); toast("Reset to EasyBid default"); } return; }
