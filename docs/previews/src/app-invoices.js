@@ -58,44 +58,88 @@ function invRow(d,i){
     <span class="iamt"><b>${money(invTotal(d))}</b>${pillHTML(d)}</span></button>`;
 }
 const counts=()=>({Draft:INVOICES.filter(d=>d.status==="Draft").length,Sent:INVOICES.filter(d=>d.status==="Sent"||d.status==="Scheduled").length,Paid:INVOICES.filter(d=>d.status==="Paid").length});
-/* ---------- Invoices screen ---------- */
-function invoicesView(){
-  const I=S.inv, byMonth=d=>!I.month||monthKey(d.issued)===I.month;
-  const q=I.q.trim().toLowerCase();
-  const list=INVOICES.filter(byMonth).filter(d=>!I.status||d.status===I.status)
-    .filter(d=>!q||[projOf(d).client,d.number,d.title].join(" ").toLowerCase().includes(q)).sort((a,b)=>b.issued.localeCompare(a.issued));
-  const inPeriod=INVOICES.filter(byMonth), total=inPeriod.reduce((s,d)=>s+invTotal(d),0);
-  const due=inPeriod.filter(d=>d.status!=="Paid"&&d.status!=="Draft").reduce((s,d)=>s+invTotal(d),0);
-  const paid=inPeriod.filter(d=>d.status==="Paid"), coll=paid.reduce((s,d)=>s+invTotal(d),0);
-  const months=[...new Set(INVOICES.map(d=>monthKey(d.issued)))].sort().reverse();
-  const filtered=!!(I.status||I.month||q);
-  const statuses=[["","All statuses"],["Draft","Draft"],["Scheduled","Scheduled"],["Sent","Sent"],["Paid","Paid"]];
-  return `<div class="full appbg invscreen">
-    <div class="invhead"><button type="button" class="circ" data-act="close" aria-label="${esc(T("Back"))}">${S_("arrow.left",16)}</button><h1>${t("Invoices")}</h1></div>
-    <div class="scrollv" style="top:132px;bottom:0"><div class="stack" style="gap:16px;padding:4px 20px 124px">
-      <div style="display:flex;justify-content:center;position:relative"><button type="button" class="period" data-act="invMenu" data-m="period" aria-haspopup="menu" aria-expanded="${I.menu==="period"}" aria-label="${esc(T("Choose period"))}"><span class="cal"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><b>${I.month?esc(monthName(I.month)):t("All time")}</b>${S_("chevron.down",11)}</button>
-        ${I.menu==="period"?`<div class="imenu" role="menu" style="top:48px">${[["","All time"],...months.map(m=>[m,null])].map(([v,l])=>`<button type="button" role="menuitemradio" aria-checked="${I.month===v}" data-act="invSet" data-k="month" data-v="${v}">${I.month===v?S_("checkmark",14):"<i></i>"}${l?t(l):esc(monthName(v))}</button>`).join("")}</div>`:""}</div>
-      <div class="isum">${I.page===0
-        ?`<span class="lab">${t("Total")}</span><b class="big">${money(total)}</b><span class="det">${t("Balance due")}: <span style="color:${due>0?"#B42318":"var(--itemText)"}">${money(due)}</span></span>`
-        :`<span class="lab">${t("Collected")}</span><b class="big">${money(coll)}</b><span class="det">${paid.length===1?t("1 paid invoice"):t("%@ paid invoices",paid.length)}</span>`}</div>
-      <div class="ictl"><button type="button" class="circ" data-act="invSearch" aria-label="${esc(T(I.searching?"Close search":"Search invoices"))}">${S_(I.searching?"xmark":"magnifyingglass",17)}</button>
-        <div class="dots">${[0,1].map(k=>`<button type="button" data-act="invSet" data-k="page" data-v="${k}" aria-label="${esc(T(k?"Show collected":"Show total"))}" aria-pressed="${I.page===k}"><i></i></button>`).join("")}</div>
-        <div style="position:relative"><button type="button" class="circ ${I.status?"on":""}" data-act="invMenu" data-m="status" aria-label="${esc(T("Filter by status"))}" aria-haspopup="menu" aria-expanded="${I.menu==="status"}"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          ${I.menu==="status"?`<div class="imenu" role="menu" style="right:0;top:52px">${statuses.map(([v,l])=>`<button type="button" role="menuitemradio" aria-checked="${I.status===v}" data-act="invSet" data-k="status" data-v="${v}">${I.status===v?S_("checkmark",14):"<i></i>"}${t(l)}</button>`).join("")}</div>`:""}</div></div>
-      ${I.searching?`<label class="isearch">${S_("magnifyingglass",16)}<input id="invq" type="search" value="${esc(I.q)}" placeholder="${esc(T("Search client or invoice number"))}" aria-label="${esc(T("Search invoices"))}" autocomplete="off"></label>`:""}
-      ${list.length?`<div class="ilist">${list.map(invRow).join("")}</div>`
-        :`<div class="iempty"><span class="ie">${S_("doc.text",22)}</span><b>${t(filtered?"No matching invoices":"No invoices yet")}</b><span>${t(filtered?"Try a different period, status or search.":"Create an invoice from a project and it will appear here.")}</span>${filtered?`<button type="button" data-act="invReset">${t("Show all invoices")}</button>`:""}</div>`}
-    </div></div>
-    ${I.menu?`<div class="menucatch" data-act="invMenu" data-m=""></div>`:""}
-    <div class="icreate"><button type="button" class="press" data-act="pickProject">${S_("plus",16)}<span>${t("Create invoice")}</span></button></div>
-  </div>`;
+/* ---------- Invoices tab (main tab 2): same layout as Projects ---------- */
+const isOverdue=d=>d.status!=="Paid"&&d.status!=="Draft"&&dayDiff(d.dueDate)<0;
+const inPeriod=(d,p)=>!p||d.issued>=isoOff(-365);
+const matchStatus=(d,f)=>!f||(f==="Overdue"?isOverdue(d):d.status===f);
+const RED="#B42318";
+function tabPill(d){
+  if(d.status==="Paid") return ["Paid","#1E7B34","#E5F4E8"];
+  if(d.status==="Draft") return ["Draft","var(--itemText)","var(--pill)"];
+  if(d.status==="Scheduled") return ["Scheduled","var(--accent)","rgba(29,82,151,.1)"];
+  const n=dayDiff(d.dueDate);
+  if(n<0) return ["Overdue",RED,"#FDECEC"];
+  if(n===0) return ["Due today","#8A5A00","#FFF1CC"];
+  return ["Sent","var(--accent)","rgba(29,82,151,.1)"];
+}
+function dueText(d){
+  if(d.status==="Paid") return [F("Issued %@",shortDate(d.issued)),"var(--secondary)"];
+  const n=dayDiff(d.dueDate);
+  if(d.status!=="Draft"&&n<0) return [n===-1?T("1 day overdue"):F("%@ days overdue",-n),RED];
+  if(n===0) return [T("Due today"),"#8A5A00"];
+  return [F("Due %@",shortDate(d.dueDate)),"var(--secondary)"];
+}
+function invCard(d,i){
+  const [pl,fg,bg]=tabPill(d), [dt,dc]=dueText(d);
+  return `<button type="button" class="pcard icard" data-act="openInvoice" data-id="${d.id}" style="animation-delay:${.04*i}s"><span class="num">${esc(d.number)}<span class="ipill" style="color:${fg};background:${bg}">${t(pl)}</span></span>
+    <span class="t">${esc(projOf(d).client)}</span><span class="pt">${esc(d.title)}</span>
+    <span class="bot"><b class="p">${money(invTotal(d))}</b><span class="due" style="color:${dc}">${esc(dt)}</span></span></button>`;
+}
+function invoicesTab(){
+  const I=S.inv, q=I.q.trim().toLowerCase(), base=INVOICES.filter(d=>inPeriod(d,I.period));
+  const chips=["All","Draft","Scheduled","Sent","Overdue","Paid"], cnt=f=>base.filter(d=>matchStatus(d,f==="All"?"":f)).length;
+  const list=base.filter(d=>matchStatus(d,I.status)).filter(d=>!q||[projOf(d).client,d.number,d.title].join(" ").toLowerCase().includes(q)).sort((a,b)=>b.issued.localeCompare(a.issued));
+  const sum=a=>a.reduce((s,d)=>s+invTotal(d),0);
+  const out=sum(base.filter(d=>d.status!=="Paid"&&d.status!=="Draft")), over=sum(base.filter(isOverdue)), coll=sum(base.filter(d=>d.status==="Paid"));
+  const filtered=!!(I.status||I.period||q);
+  const periods=[["","All time"],["12m","Last 12 months"]];
+  return `<div class="ptitle" style="top:132px">${t("Invoices")}</div>
+   <div class="chips" style="top:186px">${chips.map(x=>`<button type="button" class="chip ${(I.status||"All")===x?"on":""}" data-act="invSet" data-k="status" data-v="${x==="All"?"":x}">${t(x)}<i>${cnt(x)}</i></button>`).join("")}</div>
+   <div class="scrollv" style="top:244px"><div class="stack" style="gap:12px;padding:0 20px 140px">
+    <div class="dcard isumm"><div class="ish"><b>${t("Summary")}</b><span style="position:relative"><button type="button" class="pmenu" data-act="invMenu" data-m="period" aria-haspopup="menu" aria-expanded="${I.menu==="period"}" aria-label="${esc(T("Choose period"))}">${t(I.period?"Last 12 months":"All time")}${S_("chevron.down",10)}</button>
+      ${I.menu==="period"?`<div class="imenu" role="menu" style="right:0;top:40px">${periods.map(([v,l])=>`<button type="button" role="menuitemradio" aria-checked="${I.period===v}" data-act="invSet" data-k="period" data-v="${v}">${I.period===v?S_("checkmark",14):"<i></i>"}${t(l)}</button>`).join("")}</div>`:""}</span></div>
+      <div style="display:flex;gap:10px"><div class="metric"><span>${t("Outstanding")}</span><b>${money(out)}</b></div><div class="metric"><span>${t("Overdue")}</span><b style="color:${over>0?RED:"var(--ink)"}">${money(over)}</b></div><div class="metric"><span>${t("Collected")}</span><b style="color:#1E7B34">${money(coll)}</b></div></div></div>
+    <label class="isearch">${S_("magnifyingglass",16)}<input id="invq" type="search" value="${esc(I.q)}" placeholder="${esc(T("Search client or invoice number"))}" aria-label="${esc(T("Search invoices"))}" autocomplete="off"></label>
+    ${list.length?list.map(invCard).join("")
+      :`<div class="iempty"><span class="ie">${S_("doc.text",22)}</span><b>${t(filtered?"Nothing matches":"No invoices yet")}</b><span>${t(filtered?"Try a different status, period or search.":"Create an invoice from a project and it will appear here.")}</span>${filtered?`<button type="button" data-act="invReset">${t("Show all invoices")}</button>`:`<button type="button" data-act="pickProject">${t("Create invoice")}</button>`}</div>`}
+   </div></div>${I.menu?`<div class="menucatch" data-act="invMenu" data-m=""></div>`:""}`;
+}
+/* ---------- Client detail (ClientDetailView.swift) ---------- */
+const clientProjects=name=>PROJECTS.filter(p=>p.client===name);
+const clientInvoices=name=>INVOICES.filter(d=>projOf(d).client===name).sort((a,b)=>b.issued.localeCompare(a.issued));
+function clientView(){
+  const [name,company,phone]=CLIENTS[S.client], info=CLIENT_INFO[name]||{}, projs=clientProjects(name), invs=clientInvoices(name);
+  const billed=invs.filter(d=>d.status!=="Draft").reduce((s,d)=>s+invTotal(d),0), paid=invs.filter(d=>d.status==="Paid").reduce((s,d)=>s+invTotal(d),0);
+  const acts=[["call","phone.fill","Call"],["text","message.fill","Text"],["email","envelope.fill","Email"]];
+  return `<div class="full fade clientscr" style="background:var(--bgPale)">
+    <div style="position:absolute;top:62px;left:0;right:0;display:flex;align-items:center;gap:10px;padding:8px 20px 12px;background:#fff"><button type="button" class="circ" data-act="closeClient" aria-label="${esc(T("Back"))}">${S_("arrow.left",16)}</button><div style="flex:1"></div></div>
+    <div class="scrollv" style="top:126px;bottom:0"><div class="chead"><span class="cav">${name.split(" ").map(x=>x[0]).join("")}</span><b class="cname">${esc(name)}</b>${company?`<span class="csub">${esc(company)}</span>`:""}
+      <span class="csub">${esc(phone)}${info.email?" · "+esc(info.email):""}</span>
+      <div class="cacts">${acts.map(([k,ic,l])=>`<button type="button" class="cact press" data-act="clientAct" data-k="${k}">${S_(ic,16)}${t(l)}</button>`).join("")}</div></div>
+      <div class="stack" style="gap:20px;padding:20px 20px 60px">
+        <div class="dcard" style="padding:18px;display:flex;gap:10px"><div class="metric"><span>${t("Billed")}</span><b>${money(billed)}</b></div><div class="metric"><span>${t("Paid")}</span><b style="color:#1E7B34">${money(paid)}</b></div><div class="metric"><span>${t("Outstanding")}</span><b>${money(billed-paid)}</b></div></div>
+        <section class="stack" style="gap:12px"><span class="h20">${t("Projects")}</span>
+          ${projs.length?`<div class="ilist">${projs.map(p=>`<button type="button" class="irow" data-act="openProject" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.num)} · ${t(p.status)}</span></span><span class="iamt"><b>${whole(p.price)}</b><span style="color:var(--muted)">${S_("chevron.right",12)}</span></span></button>`).join("")}</div>`:`<div class="dcard" style="padding:18px;color:var(--secondary);font:400 15px var(--sf)">${t("No projects yet")}</div>`}</section>
+        <section class="stack" style="gap:12px"><span class="h20">${t("Invoices")}</span>
+          ${invs.length?`<div class="ilist">${invs.map(invRow).join("")}</div>`:`<div class="dcard" style="padding:18px;color:var(--secondary);font:400 15px var(--sf)">${t("No invoices yet")}</div>`}</section>
+        ${projs.length?`<button type="button" class="actbtn press" data-act="newClientInvoice" style="height:50px;border-radius:999px;padding:0 22px;font:600 17px var(--sf);justify-content:center;gap:8px">${S_("plus",15)}${t("New invoice")}</button>`:""}
+      </div></div></div>`;
+}
+function clientAct(k){
+  const [name,,phone]=CLIENTS[S.client], info=CLIENT_INFO[name]||{};
+  appToast(k==="call"?F("Calling %@",name):k==="text"?F("Texting %@",name):info.email?F("Emailing %@",info.email):T("No email on file"));
+}
+function clientNewInvoice(){
+  const [name]=CLIENTS[S.client], projs=clientProjects(name);
+  if(projs.length===1){ newInvoice(projs[0].id); return; }
+  S.picker=true; S.pickerClient=name; render();
 }
 /* ---------- Choose a project (new invoice) ---------- */
 function pickerSheet(){
   return `<div class="dim" data-act="closePicker"></div><div class="sheet picker" role="dialog" aria-modal="true" aria-labelledby="pkh">
     <div class="grab"></div><div class="pkhd"><b id="pkh">${t("Choose a project")}</b><button type="button" class="circ" data-act="closePicker" style="width:36px;height:36px" aria-label="${esc(T("Close"))}">${S_("xmark",13)}</button></div>
     <p class="pksub">${t("The invoice starts from the project's estimate.")}</p>
-    <div class="ilist" style="margin:0 20px">${PROJECTS.map(p=>`<button type="button" class="irow" data-act="newInvoice" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.client)} · ${esc(p.num)}</span></span><span class="iamt"><b>${money(estTotal(ESTIMATES[p.id]))}</b><span style="color:var(--muted)">${S_("chevron.right",12)}</span></span></button>`).join("")}</div></div>`;
+    <div class="ilist" style="margin:0 20px">${PROJECTS.filter(p=>!S.pickerClient||p.client===S.pickerClient).map(p=>`<button type="button" class="irow" data-act="newInvoice" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.client)} · ${esc(p.num)}</span></span><span class="iamt"><b>${money(estTotal(ESTIMATES[p.id]))}</b><span style="color:var(--muted)">${S_("chevron.right",12)}</span></span></button>`).join("")}</div></div>`;
 }
 /* ---------- Project tabs ---------- */
 function projInvoicesBody(p){
@@ -126,12 +170,87 @@ function studioWin(){
   }
   return studioReady.then(()=>studioFrame.contentWindow);
 }
-function openStudio(ctx,jumpLabel){
-  S.studio=jumpLabel||"Invoice editor"; S.picker=false; render();
-  const host=document.getElementById("studioHost"); host.classList.add("on"); host.setAttribute("aria-hidden","false");
-  return studioWin().then(w=>{w.ebStudio.open({...ctx,onLeave:(reason,snap,how)=>studioLeave(ctx,reason,snap,how),onSave:snap=>applySnap(ctx,snap)}); setTimeout(()=>studioFrame.focus(),50)});
+/* ---- Tab bar <-> editor dock: one glass capsule whose buttons change ----
+   The studio's dock sits on the tab bar's exact frame. While the editor slides in, a host-level capsule (#morphDock, above the
+   editor) takes over from the tab bar; its 4 buttons blur out and the editor's 5 blur in. When it settles, the editor's own dock
+   (same frame, same glass) is shown and the host capsule is removed, so only one capsule is ever visible. */
+const XEASE="cubic-bezier(.32,.72,0,1)", XSTAG=40;
+const reduceMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
+let xferBusy=Promise.resolve();
+const $id=i=>document.getElementById(i);
+function xferEls(){
+  const host=$id("studioHost"), root=$id("root"), phone=host.parentNode;
+  let dim=$id("appdim"); if(!dim){dim=document.createElement("div"); dim.id="appdim"; dim.className="appdim"; host.before(dim);}
+  let morph=$id("morphDock"); if(!morph){morph=document.createElement("div"); morph.id="morphDock"; morph.className="tabbar mdock"; morph.setAttribute("aria-hidden","true"); host.after(morph);}
+  return {host,root,dim,morph};
 }
-function closeStudio(){ S.studio=null; const host=document.getElementById("studioHost"); host.classList.remove("on"); host.setAttribute("aria-hidden","true"); render(); }
+const blurOut={opacity:0,transform:"translateY(6px)",filter:"blur(4px)"}, blurIn={opacity:1,transform:"translateY(0)",filter:"blur(0px)"};
+function stagger(list,from,to,o){return [...list].map((el,i)=>el.animate([from,to],{easing:XEASE,fill:"both",...o,delay:(o.delay||0)+i*XSTAG}))}
+function xferEnd(anims,done){return Promise.all(anims.map(a=>a.finished.catch(()=>0))).then(()=>{anims.forEach(a=>{try{a.cancel()}catch(e){}}); done&&done()})}
+function xferIn(w,withBar){
+  const R=reduceMotion(), D=R?150:480, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
+  const app=doc.querySelector(".app"), actions=doc.querySelector(".actions"), wrap=doc.querySelector(".dock-wrap"), idock=doc.getElementById("dock");
+  morph.innerHTML=(withBar?`<div class="mg a">${[...root.querySelectorAll(".tabbar button")].map(b=>b.outerHTML).join("")}</div>`:"")+`<div class="mg b">${idock.innerHTML}</div>`;
+  morph.classList.add("on"); root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("on","busy"); host.setAttribute("aria-hidden","false"); dim.classList.add("show");
+  const A=[], opt={duration:D,easing:XEASE,fill:"both"};
+  const bs=morph.querySelectorAll(".mg.b button"), as=morph.querySelectorAll(".mg.a button");
+  if(R){
+    A.push(app.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}),actions.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}),wrap.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both",pseudoElement:"::before"}));
+    A.push(...[...bs].map(b=>b.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"})),...[...as].map(b=>b.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"})));
+    if(!withBar) A.push(morph.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}));
+  } else {
+    A.push(app.animate([{transform:"translateX(100%)"},{transform:"translateX(0)"}],opt));
+    A.push(root.animate([{transform:"translateX(0)"},{transform:"translateX(-30%)"}],opt),dim.animate([{opacity:0},{opacity:1}],opt));
+    A.push(wrap.animate([{opacity:0},{opacity:1}],{...opt,duration:D*.8,pseudoElement:"::before"}));
+    A.push(...stagger(as,blurIn,blurOut,{duration:170}));
+    A.push(...stagger(bs,blurOut,blurIn,{duration:230,delay:110}));
+    A.push(actions.animate([{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"translateY(0)"}],{...opt,duration:260,delay:210}));
+    if(!withBar) A.push(morph.animate([{opacity:0,transform:"translateY(22px)"},{opacity:1,transform:"translateY(0)"}],{...opt,duration:D*.8}));
+  }
+  return xferEnd(A,()=>{ root.classList.add("xshift"); dim.classList.add("on"); de.classList.remove("xfer"); morph.classList.remove("on"); morph.innerHTML=""; host.classList.remove("busy"); });
+}
+function xferOut(withBar){
+  const w=studioFrame.contentWindow, R=reduceMotion(), D=R?150:420, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
+  const app=doc.querySelector(".app"), actions=doc.querySelector(".actions"), wrap=doc.querySelector(".dock-wrap"), idock=doc.getElementById("dock");
+  morph.innerHTML=(withBar?`<div class="mg a">${[...root.querySelectorAll(".tabbar button")].map(b=>b.outerHTML).join("")}</div>`:"")+`<div class="mg b">${idock.innerHTML}</div>`;
+  morph.classList.add("on"); root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("busy");
+  root.classList.remove("xshift"); dim.classList.remove("on");
+  const A=[], opt={duration:D,easing:XEASE,fill:"both"};
+  const bs=morph.querySelectorAll(".mg.b button"), as=morph.querySelectorAll(".mg.a button");
+  if(R){
+    A.push(app.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}),actions.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}),wrap.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both",pseudoElement:"::before"}),dim.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}));
+    A.push(...[...bs].map(b=>b.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"})),...[...as].map(b=>b.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"})));
+    if(!withBar) A.push(morph.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}));
+  } else {
+    A.push(app.animate([{transform:"translateX(0)"},{transform:"translateX(100%)"}],opt));
+    A.push(root.animate([{transform:"translateX(-30%)"},{transform:"translateX(0)"}],opt),dim.animate([{opacity:1},{opacity:0}],opt));
+    A.push(wrap.animate([{opacity:1},{opacity:0}],{...opt,duration:D*.7,pseudoElement:"::before"}));
+    A.push(actions.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:"translateY(12px)"}],{...opt,duration:170}));
+    A.push(...stagger(bs,blurIn,blurOut,{duration:170}));
+    A.push(...stagger(as,blurOut,blurIn,{duration:230,delay:120}));
+    if(!withBar) A.push(morph.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:"translateY(22px)"}],{...opt,duration:D*.8,delay:D*.2}));
+  }
+  return xferEnd(A,()=>{ resetStudioUI(); });
+}
+function resetStudioUI(){
+  const {host,root,dim,morph}=xferEls();
+  host.classList.remove("on","busy"); host.setAttribute("aria-hidden","true"); root.classList.remove("morphing","xshift"); dim.classList.remove("show","on"); morph.classList.remove("on"); morph.innerHTML="";
+  if(studioFrame){try{const de=studioFrame.contentDocument.documentElement; de.classList.remove("xfer"); studioFrame.contentDocument.getAnimations({subtree:true}).forEach(a=>a.cancel())}catch(e){}}
+}
+let studioBar=false;
+function barVisible(){return S.mode==="app"&&!S.project&&S.client==null&&!S.overlay}
+function openStudio(ctx,jumpLabel){
+  studioBar=barVisible();
+  S.studio=jumpLabel||"Invoice editor"; const hadPicker=S.picker; S.picker=false; S.pickerClient=null; render();
+  return xferBusy=xferBusy.then(()=>studioWin()).then(w=>{
+    w.ebStudio.open({...ctx,onLeave:(reason,snap,how)=>studioLeave(ctx,reason,snap,how),onSave:snap=>applySnap(ctx,snap)});
+    return xferIn(w,studioBar).then(()=>{studioFrame.focus()});
+  });
+}
+function closeStudio(){
+  S.studio=null; render();
+  return xferBusy=xferBusy.then(()=>xferOut(barVisible()));
+}
 function applySnap(ctx,snap){
   if(ctx.mode!=="doc") return;
   let pid=ctx.projectId;
@@ -166,3 +285,5 @@ function openEstimate(pid){const p=PROJECTS.find(x=>x.id===pid);
   return openStudio({mode:"doc",kind:"estimate",projectId:pid,doc:ESTIMATES[pid],client:clientOf(p),serviceAddress:p.addr},"Estimate editor")}
 function openStyle(){return openStudio({mode:"style",kind:"invoice"},"Document style")}
 function appToast(msg){const el=document.getElementById("apptoast"); el.textContent=msg; el.classList.add("on"); clearTimeout(appToast.t); appToast.t=setTimeout(()=>el.classList.remove("on"),2600)}
+
+setTimeout(()=>{try{studioWin()}catch(e){}},900);

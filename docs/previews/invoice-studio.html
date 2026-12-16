@@ -215,7 +215,15 @@ textarea.field{min-height:88px;resize:vertical;line-height:22px}
 .navback,.navspacer{display:none}
 html.embed{--safe-t:62px;--safe-b:34px}
 html.embed .top{padding-top:var(--safe-t)}
-html.embed body{background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 38%,var(--bg3) 70%,var(--bg4) 100%);min-height:100vh}
+html.embed body{background:transparent;min-height:100vh}
+html.embed body::before{display:none}
+html.embed .app{max-width:none;margin:0;min-height:100vh;background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 38%,var(--bg3) 70%,var(--bg4) 100%)}
+/* The dock is the app's tab bar capsule: same frame (22 / 22 / 26, 64 high) and the same glass, so the app can morph one into the other. */
+html.embed .dock-wrap{padding:0 22px 26px}
+html.embed .dock-inner{max-width:none}
+html.embed .dock{padding:5px;gap:4px;background:rgba(255,255,255,.4)!important;-webkit-backdrop-filter:blur(24px) saturate(1.8)!important;backdrop-filter:blur(24px) saturate(1.8)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.55),0 20px 40px -18px rgba(11,46,90,.4)}
+html.embed .dock button[aria-current="page"]{background:rgba(255,255,255,.75);box-shadow:0 6px 14px -6px rgba(11,46,90,.25)}
+html.embed.xfer .dock{visibility:hidden}
 html.embed .logo,html.embed #resetBtn{display:none}
 html.embed .navback,html.embed .navspacer{display:grid;flex:none;width:44px;height:44px}
 .navback{place-items:center;border-radius:50%;color:var(--ink);background:rgba(255,255,255,.45);-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 1px rgba(255,255,255,.55),0 8px 18px -12px rgba(11,46,90,.35)}

@@ -3,6 +3,7 @@ import MessageUI
 
 struct DashboardHomeView: View {
     let onOpenProjects: () -> Void
+    @Environment(TabBarVisibility.self) private var tabBar
 
     @State private var projectStore = ProjectStore.shared
     @State private var invoiceStore = InvoiceStore.shared
@@ -313,14 +314,14 @@ struct DashboardHomeView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(AppGray.ink)
                 Spacer()
-                HapticNavigationLink(destination: InvoicesView()) {
+                HapticButton { tabBar.openInvoices?(nil) } label: {
                     viewAllLabel
                 }
                 .buttonStyle(PlainButtonStyle())
             }
 
             VStack(spacing: 10) {
-                HapticNavigationLink(destination: InvoicesView(initialTab: "Draft")) {
+                HapticButton { tabBar.openInvoices?("Draft") } label: {
                     HomeStatusRow(
                         title: L("Draft"),
                         count: invoiceCount(for: "Draft"),
@@ -329,7 +330,7 @@ struct DashboardHomeView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
 
-                HapticNavigationLink(destination: InvoicesView(initialTab: "Sent")) {
+                HapticButton { tabBar.openInvoices?("Sent") } label: {
                     HomeStatusRow(
                         title: L("Sent"),
                         count: invoiceCount(for: "Sent"),
@@ -338,7 +339,7 @@ struct DashboardHomeView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
 
-                HapticNavigationLink(destination: InvoicesView(initialTab: "Paid")) {
+                HapticButton { tabBar.openInvoices?("Paid") } label: {
                     HomeStatusRow(
                         title: L("Paid"),
                         count: invoiceCount(for: "Paid"),

@@ -8,7 +8,6 @@ import SwiftUI
 struct ClientsView: View {
     @State private var store = ClientStore.shared
     @State private var showNewClient = false
-    @State private var editingClient: Client?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,9 +24,7 @@ struct ClientsView: View {
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(store.clients) { client in
-                        HapticButton {
-                            editingClient = client
-                        } label: {
+                        HapticNavigationLink(destination: ClientDetailView(clientId: client.id)) {
                             ClientRow(client: client)
                         }
                         .buttonStyle(PlainButtonStyle())
@@ -44,19 +41,384 @@ struct ClientsView: View {
             })
             .presentationDetents([.large])
         }
-        .sheet(item: $editingClient) { client in
-            NewClientSheet(client: client, onSave: { updatedClient in
-                store.update(updatedClient)
-                editingClient = nil
-            }, onDelete: {
-                store.delete(client.id)
-                editingClient = nil
-            })
-            .presentationDetents([.large])
-        }
         .task {
             await store.refresh()
         }
+    }
+}
+
+// MARK: - Client Detail
+/// A client's page: contact, quick actions, billing totals, their projects and invoices, and New invoice.
+/// Same chrome as the project detail (back circle, tab bar hidden). Editing lives behind the Edit button.
+struct ClientDetailView: View {
+    let clientId: UUID
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(TabBarVisibility.self) private var tabBar
+
+    @State private var clientStore = ClientStore.shared
+    @State private var projectStore = ProjectStore.shared
+    @State private var invoiceStore = InvoiceStore.shared
+    @State private var showEdit = false
+    @State private var editingInvoice: Invoice?
+    @State private var showProjectPicker = false
+    @State private var subscriptionError: String?
+
+    private var client: Client? { clientStore.clients.first { $0.id == clientId } }
+    private var projects: [Project] { projectStore.projects.filter { $0.clientId == clientId } }
+    private var invoices: [Invoice] {
+        invoiceStore.invoices.filter { $0.clientId == clientId }.sorted { $0.createdAt > $1.createdAt }
+    }
+    private var billed: Double { invoices.filter { !InvoicesView.isStatus($0, "Draft") }.reduce(0) { $0 + $1.total } }
+    private var paid: Double { invoices.filter { InvoicesView.isStatus($0, "Paid") }.reduce(0) { $0 + $1.total } }
+
+    private func money(_ value: Double) -> String {
+        value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(appLocale))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            if let client {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        profile(client)
+
+                        VStack(spacing: 20) {
+                            totalsCard
+                            projectsSection
+                            invoicesSection
+                            if !projects.isEmpty { newInvoiceButton }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 60)
+                    }
+                }
+            } else {
+                Spacer()
+            }
+        }
+        .background(AppGray.bgPale.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { tabBar.isHidden = true }
+        .onDisappear { tabBar.isHidden = false }
+        .task {
+            await invoiceStore.refresh()
+            await projectStore.refresh()
+        }
+        .sheet(isPresented: $showEdit) {
+            if let client {
+                NewClientSheet(client: client, onSave: { updated in
+                    clientStore.update(updated)
+                    showEdit = false
+                }, onDelete: {
+                    clientStore.delete(client.id)
+                    showEdit = false
+                    dismiss()
+                })
+                .presentationDetents([.large])
+            }
+        }
+        .sheet(item: $editingInvoice) { invoice in
+            NavigationStack {
+                InvoiceDetailView(invoice: invoice) { saved in
+                    invoiceStore.update(saved)
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showProjectPicker) {
+            ProjectActionPickerView(action: .invoice, clientId: clientId)
+        }
+        .alert(
+            L("Subscription unavailable"),
+            isPresented: Binding(
+                get: { subscriptionError != nil },
+                set: { if !$0 { subscriptionError = nil } }
+            )
+        ) {
+            Button(L("OK"), role: .cancel) {}
+        } message: {
+            Text(subscriptionError ?? L("Please try again."))
+        }
+    }
+
+    // MARK: Pieces
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            HapticButton { dismiss() } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(AppGray.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppGray.pill)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.07), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Back"))
+
+            Spacer()
+
+            HapticButton { showEdit = true } label: {
+                Text(L("Edit"))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(AppBrand.accent)
+                    .padding(.horizontal, 18)
+                    .frame(height: 44)
+                    .background(AppGray.pill)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(Color.white)
+    }
+
+    private func profile(_ client: Client) -> some View {
+        VStack(spacing: 4) {
+            Text(client.initials)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundColor(AppBrand.accent)
+                .frame(width: 84, height: 84)
+                .background(AppGray.pill)
+                .clipShape(Circle())
+                .padding(.bottom, 8)
+            Text(client.name)
+                .font(.system(size: 26, weight: .bold))
+                .foregroundColor(.black)
+                .multilineTextAlignment(.center)
+            if !client.company.isEmpty {
+                Text(client.company)
+                    .font(.system(size: 15))
+                    .foregroundColor(AppGray.secondary)
+            }
+            let contact = [client.phone, client.email].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !contact.isEmpty {
+                Text(contact)
+                    .font(.system(size: 15))
+                    .foregroundColor(AppGray.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            HStack(spacing: 10) {
+                actionButton("phone.fill", L("Call"), enabled: !client.phone.isEmpty) { open("tel", client.phone) }
+                actionButton("message.fill", L("Text"), enabled: !client.phone.isEmpty) { open("sms", client.phone) }
+                actionButton("envelope.fill", L("Email"), enabled: !client.email.isEmpty) { open("mailto", client.email) }
+            }
+            .padding(.top, 14)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity)
+        .background(Color.white)
+    }
+
+    private func actionButton(_ icon: String, _ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        HapticButton(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundColor(AppBrand.accent)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(AppBrand.accent.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+    }
+
+    private func open(_ scheme: String, _ value: String) {
+        let allowed = scheme == "mailto" ? value : value.filter { $0.isNumber || $0 == "+" }
+        guard let url = URL(string: "\(scheme):\(allowed)") else { return }
+        openURL(url)
+    }
+
+    private var totalsCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            metric(L("Billed"), money(billed), color: AppGray.ink)
+            metric(L("Paid"), money(paid), color: Color(hex: 0x1E7B34))
+            metric(L("Outstanding"), money(max(0, billed - paid)), color: AppGray.ink)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+    }
+
+    private func metric(_ label: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundColor(AppGray.secondary)
+            Text(value)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(color)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var projectsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Projects"))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(AppGray.ink)
+            if projects.isEmpty {
+                emptyNote(L("No projects yet"))
+            } else {
+                listCard {
+                    ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
+                        HapticNavigationLink(destination: ProjectDetailView(
+                            project: project,
+                            onSave: nil,
+                            onUpdate: { updated in projectStore.update(updated) }
+                        )) {
+                            HStack(spacing: 14) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundColor(AppBrand.accent)
+                                    .frame(width: 44, height: 44)
+                                    .background(AppBrand.accent.opacity(0.08))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(project.title)
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(AppGray.ink)
+                                        .lineLimit(1)
+                                    Text("\(project.projectNumber) · \(L(project.workflowStatus))")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(AppGray.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(AppGray.muted)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if index < projects.count - 1 { rowDivider }
+                    }
+                }
+            }
+        }
+    }
+
+    private var invoicesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Invoices"))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(AppGray.ink)
+            if invoices.isEmpty {
+                emptyNote(L("No invoices yet"))
+            } else {
+                listCard {
+                    ForEach(Array(invoices.enumerated()), id: \.element.id) { index, invoice in
+                        HapticButton { editingInvoice = invoice } label: {
+                            InvoiceListRow(invoice: invoice, clientName: client?.name ?? "")
+                        }
+                        .buttonStyle(.plain)
+                        if index < invoices.count - 1 { rowDivider }
+                    }
+                }
+            }
+        }
+    }
+
+    private var newInvoiceButton: some View {
+        HapticButton(action: startNewInvoice) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(L("New invoice"))
+                    .font(.system(size: 17, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(AppBrand.accent)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// One project goes straight to the editor; several open the project picker limited to this client.
+    private func startNewInvoice() {
+        SuperwallService.performPremiumAction(
+            .createInvoice,
+            params: ["source": "client_detail"],
+            onFailure: { subscriptionError = $0 },
+            action: {
+                if projects.count == 1, let project = projects.first {
+                    createInvoice(for: project)
+                } else {
+                    showProjectPicker = true
+                }
+            }
+        )
+    }
+
+    private func createInvoice(for project: Project) {
+        let invoice: Invoice
+        if let estimate = project.estimate {
+            invoice = Invoice.from(
+                estimate: estimate,
+                projectId: project.id,
+                clientId: project.clientId,
+                number: invoiceStore.nextNumber
+            )
+        } else {
+            var blank = Invoice.createNew(number: invoiceStore.nextNumber)
+            blank.projectId = project.id
+            blank.clientId = project.clientId
+            blank.title = project.title
+            invoice = blank
+        }
+        invoiceStore.add(invoice)
+        editingInvoice = invoice
+    }
+
+    private func emptyNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15))
+            .foregroundColor(AppGray.secondary)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func listCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
+            .shadow(color: AppBrand.dark.opacity(0.06), radius: 14, x: 0, y: 6)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(AppGray.badge)
+            .frame(height: 0.7)
+            .padding(.leading, 74)
     }
 }
 

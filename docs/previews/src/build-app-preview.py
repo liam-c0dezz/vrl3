@@ -16,28 +16,48 @@ APPJS = HERE / "app-invoices.js"
 
 CSS = r"""
 /* ===== Invoices and the Invoice Studio (sizes are iPhone points: 1 px here = 1 pt) ===== */
-.invhead{position:absolute;top:62px;left:0;right:0;height:62px;display:flex;align-items:center;gap:12px;padding:8px 20px 10px}
-.invhead h1{margin:0;font:700 30px/36px var(--sf);letter-spacing:.2px;color:var(--ink)}
-.period{display:flex;align-items:center;gap:8px;padding:5px 14px 5px 5px;border-radius:999px;background:rgba(255,255,255,.7);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05);color:var(--secondary);min-height:40px}
-.period b{font:600 16px/21px var(--sf);color:var(--ink)}
-.period .cal{width:30px;height:30px;border-radius:50%;background:#fff;display:grid;place-items:center;color:var(--accent)}
+.pmenu{display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:var(--pill);font:500 14px/18px var(--sf);color:var(--ink)!important}
+.pmenu svg{color:var(--secondary)}
+.isumm{padding:18px;display:flex;flex-direction:column;gap:16px;position:relative}
+.ish{display:flex;justify-content:space-between;align-items:center}
+.ish>b{font:600 17px var(--sf);color:var(--ink)}
+.isearch{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px var(--border);color:var(--secondary)}
+.isearch input{flex:1;min-width:0;border:0;outline:none;background:none;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink)}
+.icard{animation:rowin .32s cubic-bezier(.2,.9,.25,1) both}
+.icard .t{font:600 17px/22px var(--sf)}
+.icard .pt{font:400 14px/19px var(--sf);color:var(--secondary)}
+.icard .bot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:2px}
+.icard .p{padding-bottom:0}
+.icard .due{font:500 13px/18px var(--sf);white-space:nowrap}
+.chead{background:#fff;padding:6px 20px 22px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.cav{width:84px;height:84px;border-radius:50%;background:var(--pill);color:var(--accent);display:grid;place-items:center;font:600 30px var(--sf);margin-bottom:8px}
+.cname{font:700 26px/32px var(--sf);color:#000}
+.csub{font:400 15px/20px var(--sf);color:var(--secondary)}
+.cacts{display:flex;gap:10px;width:100%;margin-top:14px}
+.cact{flex:1;height:44px;border-radius:12px;background:rgba(29,82,151,.08);color:var(--accent)!important;display:flex;align-items:center;justify-content:center;gap:8px;font:600 15px var(--sf)}
+/* Editor host: transparent so the app stays visible while the editor slides in. Tab bar <-> dock morph: see xferIn / xferOut. */
+.studiohost{position:absolute;inset:0;z-index:80;background:transparent;visibility:hidden}
+.studiohost.on{visibility:visible}
+.studiohost.busy{pointer-events:none}
+.studiohost iframe{display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:light}
+.appdim{position:absolute;inset:0;z-index:79;background:rgba(11,46,90,.16);pointer-events:none;opacity:0;visibility:hidden}
+.appdim.show{visibility:visible}.appdim.on{opacity:1}
+#root.morphing .tabbar{visibility:hidden}
+#root.xshift{transform:translateX(-30%)}
+.mdock{display:none;height:64px;z-index:85;pointer-events:none}
+.mdock.on{display:block}
+.mdock .mg{position:absolute;inset:5px;display:flex;gap:4px}
+.mdock .mg button{flex:1 1 0;min-width:0;height:54px;transition:none}
+.mdock button.on svg{animation:none}
+.mdock .b button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:600 10px/12px var(--sf);letter-spacing:.1px;color:#4D4D54!important}
+.mdock .b button svg{width:24px;height:24px}
+.mdock .b button[aria-current="page"]{background:rgba(255,255,255,.75);color:var(--accent)!important;box-shadow:0 6px 14px -6px rgba(11,46,90,.25)}
 .imenu{position:absolute;z-index:6;min-width:220px;padding:6px 0;border-radius:14px;background:rgba(250,250,252,.94);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 18px 50px -12px rgba(11,46,90,.35),inset 0 0 0 .5px rgba(0,0,0,.06);animation:menuin .22s cubic-bezier(.2,.9,.25,1);transform-origin:top center}
 .imenu button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 16px;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink);text-align:left}
 .imenu button i{width:14px;flex:none}
 .imenu button+button{border-top:.5px solid rgba(60,60,67,.18)}
 @keyframes menuin{from{opacity:0;transform:scale(.92)}}
 .menucatch{position:absolute;inset:0;z-index:5}
-.isum{height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
-.isum .lab{font:500 15px/20px var(--sf);color:var(--itemText)}
-.isum .big{font:700 44px/52px var(--rounded);color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
-.isum .det{font:500 14px/19px var(--sf);color:var(--itemText);font-variant-numeric:tabular-nums}
-.ictl{display:flex;align-items:center;justify-content:space-between;position:relative;z-index:6}
-.ictl .circ.on{background:var(--accent)!important;color:#fff!important}
-.dots{display:flex;gap:6px}
-.dots button{padding:8px 0;display:grid;place-items:center;min-height:44px}
-.dots i{display:block;width:6px;height:6px;border-radius:3px;background:rgba(29,82,151,.22);transition:width .25s cubic-bezier(.2,.9,.25,1),background .25s}
-.dots button[aria-pressed="true"] i{width:16px;background:var(--accent)}
-.isearch{display:flex;align-items:center;gap:8px;height:46px;padding:0 14px;border-radius:14px;background:#fff;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.06);color:var(--secondary)}
 .isearch input{flex:1;min-width:0;border:0;outline:none;background:none;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink)}
 .ilist{background:#fff;border-radius:20px;overflow:hidden;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05),0 6px 14px -6px rgba(11,46,90,.08)}
 .irow{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;padding:14px 16px;text-align:left;position:relative;animation:rowin .32s cubic-bezier(.2,.9,.25,1) both}
@@ -56,9 +76,6 @@ CSS = r"""
 .iempty b{font:600 17px/22px var(--sf)}
 .iempty span{font:400 14px/19px var(--sf);color:var(--secondary)}
 .iempty button{font:600 15px/20px var(--sf);color:var(--accent);min-height:44px}
-.icreate{position:absolute;left:20px;right:20px;bottom:34px;z-index:4}
-.icreate::before{content:"";position:absolute;left:-20px;right:-20px;top:-28px;bottom:-34px;z-index:-1;pointer-events:none;background:linear-gradient(rgba(240,245,252,0),rgba(240,245,252,.9) 28px,rgba(244,247,252,.97));-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);-webkit-mask-image:linear-gradient(transparent,#000 28px);mask-image:linear-gradient(transparent,#000 28px)}
-.icreate button{width:100%;height:56px;border-radius:999px;display:flex;align-items:center;justify-content:center;gap:10px;color:#fff;font:600 16px/21px var(--sf);letter-spacing:.6px;text-transform:uppercase;background:linear-gradient(90deg,var(--dark),var(--accent),var(--light));box-shadow:0 6px 12px -2px rgba(11,46,90,.25)}
 .picker{padding-bottom:34px}
 .picker .grab{width:36px;height:5px;border-radius:3px;background:rgba(60,60,67,.3);margin:6px auto 0}
 .pkhd{display:flex;align-items:center;justify-content:space-between;padding:12px 20px 0}
@@ -67,12 +84,9 @@ CSS = r"""
 .estcard{cursor:pointer}
 .estcard:active{transform:scale(.98)}
 .setrow{display:flex;align-items:center;gap:12px;width:100%;text-align:left}
-.studiohost{position:absolute;inset:0;z-index:80;background:#E6EEF9;transform:translateX(100%);visibility:hidden;transition:transform .42s cubic-bezier(.2,.9,.25,1),visibility 0s linear .42s;box-shadow:-12px 0 30px rgba(11,46,90,.18)}
-.studiohost.on{transform:none;visibility:visible;transition:transform .42s cubic-bezier(.2,.9,.25,1),visibility 0s}
-.studiohost iframe{display:block;width:100%;height:100%;border:0}
 .apptoast{position:absolute;left:50%;bottom:112px;z-index:90;transform:translate(-50%,16px);opacity:0;padding:12px 18px;border-radius:999px;background:rgba(20,20,25,.88);color:#fff;font:600 15px/20px var(--sf);white-space:nowrap;pointer-events:none;transition:opacity .24s,transform .24s cubic-bezier(.2,.9,.25,1)}
 .apptoast.on{opacity:1;transform:translate(-50%,0)}
-@media (prefers-reduced-motion: reduce){.studiohost,.studiohost.on{transition:visibility 0s}.irow,.imenu{animation:none}}
+@media (prefers-reduced-motion: reduce){.irow,.icard,.imenu{animation:none}}
 """
 
 ES = r"""
@@ -85,7 +99,7 @@ Object.assign(ES,{"Invoices":"Facturas","Back":"Atrás","All time":"Todo el tiem
 "The invoice starts from the project's estimate.":"La factura parte del presupuesto del proyecto.","Due today":"Vence hoy","Overdue":"Vencida","Due %@":"Vence %@",
 "New invoice":"Nueva factura","Create from estimate":"Crear desde el presupuesto","Invoiced":"Facturado","Left to bill":"Por facturar","Open estimate":"Abrir presupuesto",
 "Invoice & estimate style":"Estilo de facturas y presupuestos","Link copied":"Enlace copiado","Texted to %@":"Enviada por mensaje a %@","Emailed to %@":"Enviada por correo a %@",
-"client":"cliente","%@ of %@ already invoiced":"%@ de %@ ya facturado","Remaining balance":"Saldo restante","Invoice editor":"Editor de facturas","Document style":"Estilo de documentos","Estimate editor":"Editor de presupuestos"});
+"client":"cliente","%@ of %@ already invoiced":"%@ de %@ ya facturado","Remaining balance":"Saldo restante","Invoice editor":"Editor de facturas","Document style":"Estilo de documentos","Estimate editor":"Editor de presupuestos","Summary":"Resumen","Last 12 months":"Últimos 12 meses","Issued %@":"Emitida %@","1 day overdue":"Vencida hace 1 día","%@ days overdue":"Vencida hace %@ días","Nothing matches":"Nada coincide","Try a different status, period or search.":"Prueba otro estado, período o búsqueda.","Call":"Llamar","No projects yet":"Aún no hay proyectos","Calling %@":"Llamando a %@","Texting %@":"Escribiendo a %@","Emailing %@":"Escribiendo a %@","No email on file":"Sin correo registrado"});
 """
 
 def between(s, start, end, body):
@@ -115,8 +129,8 @@ s = blk if blk else s.replace("</body>", '<script type="text/plain" id="studioSr
 
 # One-time hooks into the existing app screens
 s = once(s, '<div id="root" class="screen"></div>', '<div id="root" class="screen"></div><div id="studioHost" class="studiohost" aria-hidden="true"></div><div class="apptoast" id="apptoast" role="status" aria-live="polite"></div>', 'id="studioHost"')
-s = once(s, 'gsOpen:true,overlay:null};', 'gsOpen:true,overlay:null,picker:false,studio:null,inv:{month:"",status:"",q:"",page:0,searching:false,menu:""}};', "picker:false,studio:null")
-s = once(s, '  if(S.overlay==="settings") html+=settingsView();', '  if(S.overlay==="invoices") html+=invoicesView();\n  if(S.overlay==="settings") html+=settingsView();', 'html+=invoicesView()')
+s = once(s, 'gsOpen:true,overlay:null};', 'gsOpen:true,overlay:null,picker:false,studio:null,pickerClient:null,client:null,studio:null,inv:{period:"",status:"",q:"",menu:""}};', "pickerClient:null")
+s = once(s, '  if(S.project) html+=detailView();', '  if(S.client!=null) html+=clientView();\n  if(S.project) html+=detailView();', 'html+=clientView()')
 s = once(s, '  if(S.overlay==="help") html+=helpSheet();\n  return html;', '  if(S.overlay==="help") html+=helpSheet();\n  if(S.picker) html+=pickerSheet();\n  return html;', "html+=pickerSheet()")
 # Home: Invoice quick action, Invoices section and its status rows
 s = once(s, '["doc.plaintext.fill","Invoice","openProject",\' data-id="2" data-pt="Invoices"\']', '["doc.plaintext.fill","Invoice","pickProject",""]', '"Invoice","pickProject"')
@@ -133,13 +147,17 @@ s = once(s, '${row(t("Business details"),undefined,"blue")}', '${row(t("Business
 # Actions
 s = once(s, '''  else if(a==="close"){ S.overlay=null; }
   else return;''', '''  else if(a==="close"){ S.overlay=null; S.inv.menu=""; }
-  else if(a==="invStatus"){ S.overlay="invoices"; S.inv={...S.inv,status:el.dataset.f,month:"",q:"",searching:false,menu:""}; }
+  else if(a==="invStatus"){ S.tab=2; S.project=null; S.client=null; S.overlay=null; S.inv={...S.inv,status:el.dataset.f,period:"",q:"",menu:""}; }
   else if(a==="invMenu"){ S.inv.menu=S.inv.menu===el.dataset.m?"":el.dataset.m; }
-  else if(a==="invSet"){ const k=el.dataset.k; S.inv[k]=k==="page"?+el.dataset.v:el.dataset.v; S.inv.menu=""; }
-  else if(a==="invSearch"){ S.inv.searching=!S.inv.searching; if(!S.inv.searching) S.inv.q=""; S.inv.menu=""; }
-  else if(a==="invReset"){ S.inv={...S.inv,status:"",month:"",q:"",searching:false,menu:""}; }
-  else if(a==="pickProject"){ S.picker=true; }
-  else if(a==="closePicker"){ S.picker=false; }
+  else if(a==="invSet"){ S.inv[el.dataset.k]=el.dataset.v; S.inv.menu=""; }
+  else if(a==="invFocus"){ const q=document.getElementById("invq"); if(q){ q.closest(".scrollv").scrollTo({top:0}); q.focus(); } return; }
+  else if(a==="invReset"){ S.inv={...S.inv,status:"",period:"",q:"",menu:""}; }
+  else if(a==="openClient"){ S.client=+el.dataset.i; }
+  else if(a==="closeClient"){ S.client=null; }
+  else if(a==="clientAct"){ clientAct(el.dataset.k); return; }
+  else if(a==="pickProject"){ S.picker=true; S.pickerClient=el.dataset.client||null; }
+  else if(a==="closePicker"){ S.picker=false; S.pickerClient=null; }
+  else if(a==="newClientInvoice"){ clientNewInvoice(); return; }
   else if(a==="newInvoice"){ newInvoice(+el.dataset.id); return; }
   else if(a==="openInvoice"){ openInvoice(el.dataset.id); return; }
   else if(a==="openEstimate"){ openEstimate(+el.dataset.id); return; }
@@ -149,17 +167,18 @@ s = once(s, '''  else if(a==="close"){ S.overlay=null; }
 s = once(s, '''  renderStrip();
   startPageAnimations();
 }''', '''  const iq=document.getElementById("invq");
-  if(iq){ iq.oninput=()=>{S.inv.q=iq.value; const pos=iq.selectionStart; render(); const n=document.getElementById("invq"); n.focus(); n.setSelectionRange(pos,pos);}; if(S.inv.searching&&!S.inv.q&&document.activeElement!==iq) iq.focus(); }
+  if(iq){ iq.oninput=()=>{S.inv.q=iq.value; const pos=iq.selectionStart; render(); const n=document.getElementById("invq"); n.focus(); n.setSelectionRange(pos,pos);}; }
   renderStrip();
   startPageAnimations();
 }''', 'getElementById("invq")')
-s = once(s, 'const key=[S.mode,S.ob,S.tab,S.project,S.overlay].join("|");', 'const key=[S.mode,S.ob,S.tab,S.project,S.overlay,S.picker].join("|");', "S.overlay,S.picker]")
+s = once(s, 'const key=[S.mode,S.ob,S.tab,S.project,S.overlay].join("|");', 'const key=[S.mode,S.ob,S.tab,S.project,S.client,S.overlay,S.picker].join("|");', "S.client,S.overlay,S.picker]")
 # Jump strip
-s = once(s, '["Project",()=>S.mode==="app"&&!!S.project&&!S.overlay]', '["Project",()=>S.mode==="app"&&!!S.project&&!S.overlay&&!S.studio],["Invoices",()=>S.mode==="app"&&S.overlay==="invoices"&&!S.studio],["Invoice editor",()=>S.studio==="Invoice editor"],["Estimate editor",()=>S.studio==="Estimate editor"],["Document style",()=>S.studio==="Document style"]', '["Invoice editor",')
+s = once(s, '["Project",()=>S.mode==="app"&&!!S.project&&!S.overlay]', '["Project",()=>S.mode==="app"&&!!S.project&&!S.overlay&&!S.studio],["Invoices",()=>S.mode==="app"&&!S.project&&!S.overlay&&S.client==null&&S.tab===2&&!S.studio],["Invoice editor",()=>S.studio==="Invoice editor"],["Estimate editor",()=>S.studio==="Estimate editor"],["Document style",()=>S.studio==="Document style"]', '["Invoice editor",')
 s = once(s, '''  const b=e.target.closest("[data-jump]"); if(!b) return; const j=b.dataset.jump; S.overlay=null;''', '''  const b=e.target.closest("[data-jump]"); if(!b) return; const j=b.dataset.jump; S.overlay=null; S.picker=false;
-  if(S.studio){ S.studio=null; const h=document.getElementById("studioHost"); h.classList.remove("on"); h.setAttribute("aria-hidden","true"); }
-  if(j==="Invoices"){ S.mode="app"; S.project=null; S.overlay="invoices"; S.inv={...S.inv,status:"",month:"",q:"",searching:false,menu:""}; render(); return; }
-  if(j==="Invoice editor"){ S.mode="app"; S.project=null; S.overlay="invoices"; render(); openInvoice("INV-1042"); return; }
+  if(S.studio){ S.studio=null; resetStudioUI(); }
+  S.client=null;
+  if(j==="Invoices"){ S.mode="app"; S.project=null; S.tab=2; S.inv={...S.inv,status:"",period:"",q:"",menu:""}; render(); return; }
+  if(j==="Invoice editor"){ S.mode="app"; S.project=null; S.tab=2; render(); openInvoice("INV-1042"); return; }
   if(j==="Estimate editor"){ S.mode="app"; S.overlay=null; S.project=2; S.ptab="Estimate"; render(); openEstimate(2); return; }
   if(j==="Document style"){ S.mode="app"; S.project=null; S.overlay="settings"; render(); openStyle(); return; }''', 'if(j==="Invoice editor")')
 

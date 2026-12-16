@@ -378,6 +378,7 @@ struct WalletActivityList: View {
 
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(TabBarVisibility.self) private var tabBar
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -386,7 +387,7 @@ struct WalletActivityList: View {
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(AppGray.ink)
                 Spacer()
-                HapticNavigationLink(destination: InvoicesView()) {
+                HapticButton { tabBar.openInvoices?(nil) } label: {
                     HStack(spacing: 4) {
                         Text(L("View all"))
                         Image(systemName: "arrow.right")

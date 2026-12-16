@@ -17,6 +17,8 @@ enum ProjectQuickCreateAction: String, Identifiable {
 
 struct ProjectActionPickerView: View {
     let action: ProjectQuickCreateAction
+    /// Limits the list to one client's projects (used by "New invoice" on a client).
+    var clientId: UUID? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var projectStore = ProjectStore.shared
@@ -24,6 +26,11 @@ struct ProjectActionPickerView: View {
     @State private var renderProject: Project?
     @State private var invoiceDraft: Invoice?
     @State private var subscriptionError: String?
+
+    private var availableProjects: [Project] {
+        guard let clientId else { return projectStore.projects }
+        return projectStore.projects.filter { $0.clientId == clientId }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +41,7 @@ struct ProjectActionPickerView: View {
                     if projectStore.isLoading && projectStore.projects.isEmpty {
                         ProgressView()
                             .padding(.top, 80)
-                    } else if projectStore.projects.isEmpty {
+                    } else if availableProjects.isEmpty {
                         VStack(spacing: 10) {
                             Image(systemName: "folder")
                                 .font(.system(size: 30))
@@ -47,7 +54,7 @@ struct ProjectActionPickerView: View {
                         }
                         .padding(.top, 80)
                     } else {
-                        ForEach(projectStore.projects) { project in
+                        ForEach(availableProjects) { project in
                             HapticButton {
                                 choose(project)
                             } label: {

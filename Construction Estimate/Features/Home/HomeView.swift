@@ -325,21 +325,87 @@ struct FlowLayout: Layout {
 }
 
 // MARK: - Bottom Tab Bar
+
+/// What the dock shows while a full-screen editor (e.g. the invoice editor) owns the bar: the same glass
+/// capsule, with the editor's sections in place of the four tabs.
+struct EditorDock: Equatable {
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let icon: String
+        let label: String
+    }
+
+    var items: [Item]
+    var selectedID: String
+    var onSelect: (String) -> Void = { _ in }
+
+    static func == (lhs: EditorDock, rhs: EditorDock) -> Bool {
+        lhs.items == rhs.items && lhs.selectedID == rhs.selectedID
+    }
+}
+
+/// Items fade and blur out/in (opacity, 4 pt blur, 6 pt rise) while the capsule itself stays put.
+private struct DockItemsTransition: ViewModifier {
+    let blur: CGFloat
+    let opacity: Double
+    let offset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blur)
+            .opacity(opacity)
+            .offset(y: offset)
+    }
+}
+
 struct BottomTabBar: View {
     @Binding var selectedIndex: Int
-    
+    /// When set, the capsule shows the editor's items instead of the four tabs.
+    var editor: EditorDock? = nil
+
     let tabs: [(icon: String, label: String)] = [
         ("house.fill", "Home"),
         ("folder.fill", "Projects"),
+        ("doc.text.fill", "Invoices"),
         ("person.2.fill", "Clients")
     ]
-    
+
     private let brandBlue = AppBrand.accent
 
     @Namespace private var selection
+    @Namespace private var dockSpace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// A floating Liquid Glass dock; a glass pill slides to the chosen tab.
+    private var itemsTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .modifier(
+            active: DockItemsTransition(blur: 4, opacity: 0, offset: 6),
+            identity: DockItemsTransition(blur: 0, opacity: 1, offset: 0)
+        )
+    }
+
+    /// A floating Liquid Glass dock; a glass pill slides to the chosen tab. When an editor opens, the capsule
+    /// stays where it is and its items cross-fade to the editor's sections (and back when it closes).
     var body: some View {
+        ZStack {
+            if let editor {
+                editorItems(editor)
+                    .transition(itemsTransition)
+            } else {
+                tabItems
+                    .transition(itemsTransition)
+            }
+        }
+        .padding(5)
+        .glassEffect(.regular.tint(.white.opacity(0.25)).interactive(), in: Capsule())
+        .matchedGeometryEffect(id: "dock", in: dockSpace)
+        .shadow(color: AppBrand.dark.opacity(0.14), radius: 20, y: 10)
+        .padding(.horizontal, 22)
+        .padding(.bottom, 26)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.45), value: editor != nil)
+    }
+
+    private var tabItems: some View {
         HStack(spacing: 4) {
             ForEach(0..<tabs.count, id: \.self) { index in
                 HapticButton(action: {
@@ -370,11 +436,33 @@ struct BottomTabBar: View {
                 .buttonStyle(LiquidGlassPressStyle(pressedScale: 0.9))
             }
         }
-        .padding(5)
-        .glassEffect(.regular.tint(.white.opacity(0.25)).interactive(), in: Capsule())
-        .shadow(color: AppBrand.dark.opacity(0.14), radius: 20, y: 10)
-        .padding(.horizontal, 22)
-        .padding(.bottom, 26)
+    }
+
+    private func editorItems(_ editor: EditorDock) -> some View {
+        HStack(spacing: 4) {
+            ForEach(editor.items) { item in
+                HapticButton(action: { editor.onSelect(item.id) }) {
+                    VStack(spacing: 2) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 19))
+                        Text(L(item.label))
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundColor(editor.selectedID == item.id ? brandBlue : AppGray.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background {
+                        if editor.selectedID == item.id {
+                            Capsule()
+                                .fill(.white.opacity(0.7))
+                                .shadow(color: AppBrand.dark.opacity(0.10), radius: 8, y: 3)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(LiquidGlassPressStyle(pressedScale: 0.9))
+            }
+        }
     }
 }
 

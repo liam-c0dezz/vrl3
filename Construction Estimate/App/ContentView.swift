@@ -11,10 +11,16 @@ import StoreKit
 /// Lets pushed screens (e.g. a project) hide the floating bottom nav.
 @Observable final class TabBarVisibility {
     var isHidden = false
+    /// Set by an editor that wants the dock capsule to show its own sections (the capsule morphs, see `BottomTabBar`).
+    var editorDock: EditorDock?
+    /// Switches to the Invoices tab with an optional status filter ("Draft", "Sent", "Paid"); set by `ContentView`.
+    var openInvoices: ((String?) -> Void)?
 }
 
 struct ContentView: View {
     @State private var selectedTabIndex: Int = 0
+    @State private var invoiceFilter: String?
+    @State private var invoiceFilterToken = 0
     @State private var tabBar = TabBarVisibility()
     @State private var showSupport = false
     @Environment(\.requestReview) private var requestReview
@@ -41,6 +47,10 @@ struct ContentView: View {
                     case 1:
                         HomeView()
                     case 2:
+                        // Re-created when Home asks for a status ("Draft", "Sent", "Paid") so the filter applies.
+                        InvoicesView(initialTab: invoiceFilter)
+                            .id(invoiceFilterToken)
+                    case 3:
                         ClientsView()
                     default:
                         DashboardHomeView(onOpenProjects: {
@@ -65,9 +75,16 @@ struct ContentView: View {
                         .padding(.bottom, 16)
                     }
 
-                    BottomTabBar(selectedIndex: $selectedTabIndex)
+                    BottomTabBar(selectedIndex: $selectedTabIndex, editor: tabBar.editorDock)
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
+        .onAppear {
+            tabBar.openInvoices = { status in
+                invoiceFilter = status
+                invoiceFilterToken += 1
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.7)) { selectedTabIndex = 2 }
             }
         }
         .onChange(of: AppRouter.shared.pending, initial: true) { _, route in
