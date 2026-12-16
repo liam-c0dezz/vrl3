@@ -77,6 +77,7 @@ struct ContentView: View {
 
                     BottomTabBar(selectedIndex: $selectedTabIndex, editor: tabBar.editorDock)
                 }
+                .background(alignment: .bottom) { TabBarScrollEdge() }
                 .ignoresSafeArea(.container, edges: .bottom)
             }
         }

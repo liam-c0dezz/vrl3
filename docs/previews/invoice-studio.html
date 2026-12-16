@@ -224,6 +224,8 @@ html.embed .dock-inner{max-width:none}
 html.embed .dock{padding:5px;gap:4px;background:rgba(255,255,255,.4)!important;-webkit-backdrop-filter:blur(24px) saturate(1.8)!important;backdrop-filter:blur(24px) saturate(1.8)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.55),0 20px 40px -18px rgba(11,46,90,.4)}
 html.embed .dock button[aria-current="page"]{background:rgba(255,255,255,.75);box-shadow:0 6px 14px -6px rgba(11,46,90,.25)}
 html.embed.xfer .dock{visibility:hidden}
+/* While the editor is pushed in or out it casts a soft shadow from its leading edge onto the app page underneath. */
+html.embed.xfer .app{box-shadow:-1px 0 0 rgba(11,46,90,.08),-10px 0 24px -6px rgba(11,46,90,.16),-36px 0 72px -10px rgba(11,46,90,.34)}
 html.embed .logo,html.embed #resetBtn{display:none}
 html.embed .navback,html.embed .navspacer{display:grid;flex:none;width:44px;height:44px}
 .navback{place-items:center;border-radius:50%;color:var(--ink);background:rgba(255,255,255,.45);-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 1px rgba(255,255,255,.55),0 8px 18px -12px rgba(11,46,90,.35)}

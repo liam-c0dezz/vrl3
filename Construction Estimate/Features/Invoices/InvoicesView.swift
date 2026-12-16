@@ -8,6 +8,74 @@
 
 import SwiftUI
 
+// MARK: - Shared style
+
+/// Colours used by the invoice and client screens on top of AppBrand / AppGray.
+enum InvoiceTheme {
+    /// Secondary text that still reads 4.5:1 on white (system gray is 3.3:1).
+    static let secondaryText = Color(hex: 0x6C6C75)
+    static let overdue = Color(hex: 0xB42318)
+    static let paid = Color(hex: 0x1E7B34)
+    static let dueToday = Color(hex: 0x8A5A00)
+    /// The accent wash behind icons and quiet buttons.
+    static let tint = AppBrand.accent.opacity(0.08)
+}
+
+/// One money format for the invoice screens: US dollars, always two decimals, in the app's language.
+enum MoneyText {
+    static func string(_ value: Double) -> String {
+        value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(appLocale))
+    }
+
+    /// "$12,534.00" as ("$12,534", ".00", ""), so compact metrics can set the cents smaller.
+    /// `tail` is whatever follows the cents (a trailing currency symbol in some locales).
+    static func parts(_ value: Double) -> (whole: String, cents: String, tail: String) {
+        let text = string(value)
+        let separator = appLocale.decimalSeparator ?? "."
+        guard let range = text.range(of: separator, options: .backwards) else { return (text, "", "") }
+        let rest = text[range.upperBound...]
+        let digits = rest.prefix(while: { $0.isNumber })
+        return (String(text[..<range.lowerBound]), separator + String(digits), String(rest.dropFirst(digits.count)))
+    }
+}
+
+/// A label over an amount; three of them share one row (Invoices summary, client totals).
+struct MoneyMetric: View {
+    let label: String
+    let value: Double
+    var color: Color = AppGray.ink
+
+    var body: some View {
+        let parts = MoneyText.parts(value)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundColor(InvoiceTheme.secondaryText)
+                .lineLimit(1)
+            Text("\(Text(parts.whole).font(.system(size: 18, weight: .bold)))\(Text(parts.cents).font(.system(size: 12, weight: .semibold)).foregroundColor(color.opacity(0.6)))\(Text(parts.tail).font(.system(size: 18, weight: .bold)))")
+                .foregroundColor(color)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), \(MoneyText.string(value))")
+    }
+}
+
+/// Cards and rows settle slightly under the finger, like the project cards.
+struct CardPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+            .animation(.smooth(duration: configuration.isPressed ? 0.09 : 0.28), value: configuration.isPressed)
+    }
+}
+
 struct InvoicesView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(TabBarVisibility.self) private var tabBar
@@ -20,6 +88,7 @@ struct InvoicesView: View {
     @State private var editingInvoice: Invoice?
     @State private var createAction: ProjectQuickCreateAction?
     @State private var subscriptionError: String?
+    @FocusState private var searchFocused: Bool
 
     /// True only when the screen is pushed on a stack; as a main tab it keeps the tab bar and has no back button.
     private let showsBack: Bool
@@ -95,10 +164,6 @@ struct InvoicesView: View {
         return isStatus(invoice, filter)
     }
 
-    private func money(_ value: Double) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(appLocale))
-    }
-
     // MARK: Body
 
     var body: some View {
@@ -145,7 +210,7 @@ struct InvoicesView: View {
                             } label: {
                                 InvoiceCard(invoice: invoice, clientName: clientName(for: invoice))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(CardPressStyle())
                         }
                     }
                 }
@@ -237,7 +302,7 @@ struct InvoicesView: View {
     // MARK: Summary
 
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(L("Summary"))
                     .font(.system(size: 17, weight: .semibold))
@@ -247,9 +312,9 @@ struct InvoicesView: View {
             }
 
             HStack(alignment: .top, spacing: 10) {
-                metric(L("Outstanding"), money(outstanding), color: AppGray.ink)
-                metric(L("Overdue"), money(overdue), color: overdue > 0 ? Color(hex: 0xB42318) : AppGray.ink)
-                metric(L("Collected"), money(collected), color: Color(hex: 0x1E7B34))
+                MoneyMetric(label: L("Outstanding"), value: outstanding)
+                MoneyMetric(label: L("Overdue"), value: overdue, color: overdue > 0 ? InvoiceTheme.overdue : AppGray.ink)
+                MoneyMetric(label: L("Collected"), value: collected, color: InvoiceTheme.paid)
             }
         }
         .padding(18)
@@ -258,22 +323,6 @@ struct InvoicesView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
-    }
-
-    private func metric(_ label: String, _ value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(size: 13))
-                .foregroundColor(AppGray.secondary)
-            Text(value)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(color)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     private var periodMenu: some View {
@@ -301,8 +350,13 @@ struct InvoicesView: View {
             .frame(height: 32)
             .background(AppGray.pill)
             .clipShape(Capsule())
+            // 32 pt tall to the eye, 44 pt to the finger
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .padding(.vertical, -6)
         .accessibilityLabel(L("Choose period"))
+        .accessibilityValue(last12Months ? L("Last 12 months") : L("All time"))
     }
 
     // MARK: Search
@@ -311,19 +365,34 @@ struct InvoicesView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .medium))
-                .foregroundColor(AppGray.secondary)
-            TextField(L("Search client or invoice number"), text: $searchText)
-                .font(.system(size: 17))
-                .submitLabel(.search)
-                .autocorrectionDisabled()
+                .foregroundColor(InvoiceTheme.secondaryText)
+                .accessibilityHidden(true)
+            TextField(
+                "",
+                text: $searchText,
+                prompt: Text(L("Search client or invoice number")).foregroundColor(InvoiceTheme.secondaryText)
+            )
+            .font(.system(size: 17))
+            .foregroundColor(AppGray.ink)
+            .tint(AppBrand.accent)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .focused($searchFocused)
+            .accessibilityLabel(L("Search invoices"))
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
+                    searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
                         .foregroundColor(AppGray.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.trailing, -14)
                 .accessibilityLabel(L("Clear search"))
             }
         }
@@ -331,23 +400,29 @@ struct InvoicesView: View {
         .frame(height: 44)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppGray.border, lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(searchFocused ? AppBrand.accent : Color.black.opacity(0.06), lineWidth: searchFocused ? 1.5 : 0.5)
+        )
+        .shadow(color: searchFocused ? AppBrand.accent.opacity(0.18) : .black.opacity(0.04), radius: searchFocused ? 4 : 8, x: 0, y: searchFocused ? 0 : 2)
+        .animation(.easeOut(duration: 0.18), value: searchFocused)
     }
 
     // MARK: Empty state
 
     private var emptyState: some View {
         let filtered = statusFilter != nil || last12Months || !searchText.isEmpty
-        return VStack(spacing: 14) {
+        return VStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [AppBrand.light, AppBrand.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(InvoiceTheme.tint)
                 .frame(width: 52, height: 52)
                 .overlay(
                     Image(systemName: "doc.text")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundColor(AppBrand.accent)
                 )
-                .padding(.top, 10)
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
 
             Text(filtered ? L("Nothing matches") : L("No invoices yet"))
                 .font(.system(size: 17, weight: .semibold))
@@ -357,89 +432,117 @@ struct InvoicesView: View {
                  ? L("Try a different status, period or search.")
                  : L("Create an invoice from a project and it will appear here."))
                 .font(.system(size: 14))
-                .foregroundColor(AppGray.secondary)
+                .foregroundColor(InvoiceTheme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 270)
 
             if filtered {
-                HapticButton("Show all invoices") {
+                // Quiet button: undoing a filter is not the main thing to do here.
+                HapticButton {
                     withAnimation(.snappy) {
                         statusFilter = nil
                         last12Months = false
                         searchText = ""
                     }
+                } label: {
+                    Text(L("Show all invoices"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(AppBrand.accent)
+                        .padding(.horizontal, 20)
+                        .frame(height: 44)
+                        .background(InvoiceTheme.tint)
+                        .clipShape(Capsule())
                 }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(AppBrand.accent)
-                .frame(minHeight: 44)
+                .buttonStyle(LiquidGlassPressStyle())
+                .padding(.top, 12)
             } else {
-                HapticButton("Create invoice", action: startNewInvoice)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(AppBrand.accent)
-                    .frame(minHeight: 44)
+                HapticButton(action: startNewInvoice) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(L("Create invoice"))
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                    .frame(height: 44)
+                    .background(AppBrand.accent)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .padding(.top, 12)
             }
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.top, 30)
+        .padding(.bottom, 26)
         .frame(maxWidth: .infinity)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
     }
 }
 
 // MARK: - Card
+
+/// The line that says when an invoice is due (or was issued, once paid), with its colour.
+enum InvoiceDueText {
+    static func make(for invoice: Invoice) -> (text: String, color: Color) {
+        let calendar = Calendar.current
+        if InvoicesView.isStatus(invoice, "Paid") {
+            let date = invoice.createdAt.formatted(Date.FormatStyle().month(.abbreviated).day().locale(appLocale))
+            return (L("Issued %@", date), InvoiceTheme.secondaryText)
+        }
+        guard let dueAt = invoice.dueAt else { return ("", InvoiceTheme.secondaryText) }
+        if InvoicesView.isOverdue(invoice) {
+            let days = max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: dueAt), to: calendar.startOfDay(for: Date())).day ?? 1)
+            return (days == 1 ? L("1 day overdue") : L("%@ days overdue", days.formatted()), InvoiceTheme.overdue)
+        }
+        if calendar.isDateInToday(dueAt) { return (L("Due today"), InvoiceTheme.dueToday) }
+        let date = dueAt.formatted(Date.FormatStyle().month(.abbreviated).day().locale(appLocale))
+        return (L("Due %@", date), InvoiceTheme.secondaryText)
+    }
+}
 
 /// A white invoice card in the Projects card style: number and status pill, client, project title, amount and due text.
 struct InvoiceCard: View {
     let invoice: Invoice
     let clientName: String
 
-    private var due: (text: String, color: Color) {
-        let calendar = Calendar.current
-        if InvoicesView.isStatus(invoice, "Paid") {
-            let date = invoice.createdAt.formatted(Date.FormatStyle().month(.abbreviated).day().locale(appLocale))
-            return (L("Issued %@", date), AppGray.secondary)
-        }
-        guard let dueAt = invoice.dueAt else { return ("", AppGray.secondary) }
-        if InvoicesView.isOverdue(invoice) {
-            let days = max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: dueAt), to: calendar.startOfDay(for: Date())).day ?? 1)
-            return (days == 1 ? L("1 day overdue") : L("%@ days overdue", days.formatted()), Color(hex: 0xB42318))
-        }
-        if calendar.isDateInToday(dueAt) { return (L("Due today"), Color(hex: 0x8A5A00)) }
-        let date = dueAt.formatted(Date.FormatStyle().month(.abbreviated).day().locale(appLocale))
-        return (L("Due %@", date), AppGray.secondary)
-    }
-
     var body: some View {
+        let due = InvoiceDueText.make(for: invoice)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(invoice.invoiceNumber)
                     .font(.system(size: 13))
-                    .foregroundColor(AppGray.secondary)
+                    .foregroundColor(InvoiceTheme.secondaryText)
                 Spacer()
                 InvoiceStatusPill(invoice: invoice)
             }
             Text(clientName)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.black)
+                .foregroundColor(AppGray.ink)
                 .lineLimit(1)
             if !invoice.title.isEmpty {
                 Text(invoice.title)
                     .font(.system(size: 14))
-                    .foregroundColor(AppGray.secondary)
+                    .foregroundColor(InvoiceTheme.secondaryText)
                     .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(invoice.formattedTotal)
+                Text(MoneyText.string(invoice.total))
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(.black)
+                    .foregroundColor(AppGray.ink)
                     .monospacedDigit()
                 Spacer()
                 Text(due.text)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(due.color)
+                    .lineLimit(1)
             }
+            .padding(.top, 4)
         }
         .padding(23)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -448,39 +551,44 @@ struct InvoiceCard: View {
         .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 5)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
-/// A smaller row for lists inside other screens (the client detail).
+/// A smaller row for lists inside other screens (the client detail). The screen already names the client,
+/// so the row leads with `title` (the project) and puts the number and due text underneath.
 struct InvoiceListRow: View {
     let invoice: Invoice
-    let clientName: String
+    let title: String
 
     var body: some View {
+        let due = InvoiceDueText.make(for: invoice).text
         HStack(spacing: 14) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(AppBrand.accent.opacity(0.08))
+                .fill(InvoiceTheme.tint)
                 .frame(width: 44, height: 44)
                 .overlay(
                     Image(systemName: "doc.text")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundColor(AppBrand.accent)
                 )
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(clientName)
+                Text(title.isEmpty ? invoice.invoiceNumber : title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(AppGray.ink)
                     .lineLimit(1)
-                Text(invoice.invoiceNumber)
+                Text(title.isEmpty ? due : [invoice.invoiceNumber, due].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 13))
-                    .foregroundColor(AppGray.secondary)
+                    .foregroundColor(InvoiceTheme.secondaryText)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
             VStack(alignment: .trailing, spacing: 5) {
-                Text(invoice.formattedTotal)
+                Text(MoneyText.string(invoice.total))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(AppGray.ink)
                     .monospacedDigit()
@@ -489,8 +597,10 @@ struct InvoiceListRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .frame(minHeight: 72)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -499,7 +609,7 @@ struct InvoiceStatusPill: View {
 
     private var style: (text: String, foreground: Color, background: Color) {
         if InvoicesView.isStatus(invoice, "Paid") {
-            return (L("Paid"), Color(hex: 0x1E7B34), Color(hex: 0xE5F4E8))
+            return (L("Paid"), InvoiceTheme.paid, Color(hex: 0xE5F4E8))
         }
         if InvoicesView.isStatus(invoice, "Draft") {
             return (L("Draft"), AppGray.itemText, AppGray.pill)
@@ -508,10 +618,10 @@ struct InvoiceStatusPill: View {
             return (L("Scheduled"), AppBrand.accent, AppBrand.accent.opacity(0.1))
         }
         if InvoicesView.isOverdue(invoice) {
-            return (L("Overdue"), Color(hex: 0xB42318), Color(hex: 0xFDECEC))
+            return (L("Overdue"), InvoiceTheme.overdue, Color(hex: 0xFDECEC))
         }
         if let due = invoice.dueAt, Calendar.current.isDateInToday(due) {
-            return (L("Due today"), Color(hex: 0x8A5A00), Color(hex: 0xFFF1CC))
+            return (L("Due today"), InvoiceTheme.dueToday, Color(hex: 0xFFF1CC))
         }
         return (L("Sent"), AppBrand.accent, AppBrand.accent.opacity(0.1))
     }
@@ -524,7 +634,9 @@ struct InvoiceStatusPill: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(style.background)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(Capsule())
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 

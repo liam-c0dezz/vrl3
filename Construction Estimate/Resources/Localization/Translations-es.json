@@ -1028,5 +1028,7 @@
   "ZIP Code": "Código postal",
   "ZIP code": "Código postal",
   "ZIP code update": "actualización del código postal",
-  "📷 Photo": "📷 Foto"
+  "📷 Photo": "📷 Foto",
+  "1 invoice overdue": "1 factura vencida",
+  "%@ invoices overdue": "%@ facturas vencidas"
 }

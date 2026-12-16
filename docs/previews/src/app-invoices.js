@@ -4,6 +4,7 @@
    on top of the app at the phone's real size. Business details, logos and the document style are shared
    by all documents, the same as the app's Branding settings. */
 const DAY=864e5;
+Object.assign(SYM,{"exclamationmark.circle":'<circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.4v5.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="16.3" r="1.25" fill="currentColor"/>'});
 const isoOff=d=>{const x=new Date(Date.now()+d*DAY);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`};
 const it=(title,note,qty,unit,price)=>({id:"i"+Math.random().toString(36).slice(2,9),title,note,qty,unit,price});
 const CLIENT_INFO={
@@ -42,19 +43,14 @@ const dayDiff=iso=>{const [y,m,d]=iso.split("-").map(Number);const a=new Date(y,
 const shortDate=iso=>{const [y,m,d]=iso.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString(lang==="es"?"es-US":"en-US",{month:"short",day:"numeric"})};
 const monthKey=iso=>iso.slice(0,7);
 const monthName=k=>{const [y,m]=k.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString(lang==="es"?"es-US":"en-US",{month:"long",year:"numeric"})};
-function invPill(d){
-  if(d.status==="Paid") return ["Paid","#1E7B34","#E5F4E8"];
-  if(d.status==="Draft") return ["Draft","var(--itemText)","var(--pill)"];
-  if(d.status==="Scheduled") return ["Scheduled","var(--accent)","rgba(29,82,151,.1)"];
-  const n=dayDiff(d.dueDate);
-  if(n===0) return ["Due today","#8A5A00","#FFF1CC"];
-  if(n<0) return ["Overdue","#B42318","#FDECEC"];
-  return [F("Due %@",shortDate(d.dueDate)),"var(--accent)","rgba(29,82,151,.1)",true];
-}
-const pillHTML=d=>{const [l,fg,bg,raw]=invPill(d);return `<span class="ipill" style="color:${fg};background:${bg}">${raw?esc(l):t(l)}</span>`};
-function invRow(d,i){
+/* One money format everywhere: two decimals. In the compact metric rows the cents are set smaller so three amounts fit one line. */
+const moneyHTML=n=>{const s=money(n),i=s.lastIndexOf(".");return `${s.slice(0,i)}<small>${s.slice(i)}</small>`};
+const metricHTML=(label,v,color)=>`<div class="metric"><span>${t(label)}</span><b${color?` style="color:${color}"`:""}>${moneyHTML(v)}</b></div>`;
+/* Rows inside a project or a client page: the page already names the client, so the row leads with what tells invoices apart. */
+function invRow(d,i,ctx){
+  const [dt]=dueText(d), head=ctx==="client"?d.title:d.number, sub=ctx==="client"?`${d.number} · ${dt}`:dt;
   return `<button type="button" class="irow" data-act="openInvoice" data-id="${d.id}" style="animation-delay:${.04*i}s"><span class="iic">${S_("doc.text",18)}</span>
-    <span class="inm"><b>${esc(projOf(d).client)}</b><span>${esc(d.number)}</span></span>
+    <span class="inm"><b>${esc(head)}</b><span>${esc(sub)}</span></span>
     <span class="iamt"><b>${money(invTotal(d))}</b>${pillHTML(d)}</span></button>`;
 }
 const counts=()=>({Draft:INVOICES.filter(d=>d.status==="Draft").length,Sent:INVOICES.filter(d=>d.status==="Sent"||d.status==="Scheduled").length,Paid:INVOICES.filter(d=>d.status==="Paid").length});
@@ -62,7 +58,8 @@ const counts=()=>({Draft:INVOICES.filter(d=>d.status==="Draft").length,Sent:INVO
 const isOverdue=d=>d.status!=="Paid"&&d.status!=="Draft"&&dayDiff(d.dueDate)<0;
 const inPeriod=(d,p)=>!p||d.issued>=isoOff(-365);
 const matchStatus=(d,f)=>!f||(f==="Overdue"?isOverdue(d):d.status===f);
-const RED="#B42318";
+const RED="#B42318", GREEN="#1E7B34";
+const pillHTML=d=>{const [l,fg,bg]=tabPill(d);return `<span class="ipill" style="color:${fg};background:${bg}">${t(l)}</span>`};
 function tabPill(d){
   if(d.status==="Paid") return ["Paid","#1E7B34","#E5F4E8"];
   if(d.status==="Draft") return ["Draft","var(--itemText)","var(--pill)"];
@@ -80,8 +77,8 @@ function dueText(d){
   return [F("Due %@",shortDate(d.dueDate)),"var(--secondary)"];
 }
 function invCard(d,i){
-  const [pl,fg,bg]=tabPill(d), [dt,dc]=dueText(d);
-  return `<button type="button" class="pcard icard" data-act="openInvoice" data-id="${d.id}" style="animation-delay:${.04*i}s"><span class="num">${esc(d.number)}<span class="ipill" style="color:${fg};background:${bg}">${t(pl)}</span></span>
+  const [dt,dc]=dueText(d);
+  return `<button type="button" class="pcard icard" data-act="openInvoice" data-id="${d.id}" style="animation-delay:${.04*i}s"><span class="num">${esc(d.number)}${pillHTML(d)}</span>
     <span class="t">${esc(projOf(d).client)}</span><span class="pt">${esc(d.title)}</span>
     <span class="bot"><b class="p">${money(invTotal(d))}</b><span class="due" style="color:${dc}">${esc(dt)}</span></span></button>`;
 }
@@ -98,10 +95,10 @@ function invoicesTab(){
    <div class="scrollv" style="top:244px"><div class="stack" style="gap:12px;padding:0 20px 140px">
     <div class="dcard isumm"><div class="ish"><b>${t("Summary")}</b><span style="position:relative"><button type="button" class="pmenu" data-act="invMenu" data-m="period" aria-haspopup="menu" aria-expanded="${I.menu==="period"}" aria-label="${esc(T("Choose period"))}">${t(I.period?"Last 12 months":"All time")}${S_("chevron.down",10)}</button>
       ${I.menu==="period"?`<div class="imenu" role="menu" style="right:0;top:40px">${periods.map(([v,l])=>`<button type="button" role="menuitemradio" aria-checked="${I.period===v}" data-act="invSet" data-k="period" data-v="${v}">${I.period===v?S_("checkmark",14):"<i></i>"}${t(l)}</button>`).join("")}</div>`:""}</span></div>
-      <div style="display:flex;gap:10px"><div class="metric"><span>${t("Outstanding")}</span><b>${money(out)}</b></div><div class="metric"><span>${t("Overdue")}</span><b style="color:${over>0?RED:"var(--ink)"}">${money(over)}</b></div><div class="metric"><span>${t("Collected")}</span><b style="color:#1E7B34">${money(coll)}</b></div></div></div>
-    <label class="isearch">${S_("magnifyingglass",16)}<input id="invq" type="search" value="${esc(I.q)}" placeholder="${esc(T("Search client or invoice number"))}" aria-label="${esc(T("Search invoices"))}" autocomplete="off"></label>
+      <div class="mrow">${metricHTML("Outstanding",out)}${metricHTML("Overdue",over,over>0?RED:"")}${metricHTML("Collected",coll,GREEN)}</div></div>
+    <label class="isearch">${S_("magnifyingglass",16)}<input id="invq" type="search" value="${esc(I.q)}" placeholder="${esc(T("Search client or invoice number"))}" aria-label="${esc(T("Search invoices"))}" autocomplete="off" enterkeyhint="search">${I.q?`<button type="button" class="iclear" data-act="invClear" aria-label="${esc(T("Clear search"))}">${S_("xmark",10)}</button>`:""}</label>
     ${list.length?list.map(invCard).join("")
-      :`<div class="iempty"><span class="ie">${S_("doc.text",22)}</span><b>${t(filtered?"Nothing matches":"No invoices yet")}</b><span>${t(filtered?"Try a different status, period or search.":"Create an invoice from a project and it will appear here.")}</span>${filtered?`<button type="button" data-act="invReset">${t("Show all invoices")}</button>`:`<button type="button" data-act="pickProject">${t("Create invoice")}</button>`}</div>`}
+      :`<div class="iempty"><span class="ie">${S_("doc.text",22)}</span><b>${t(filtered?"Nothing matches":"No invoices yet")}</b><span>${t(filtered?"Try a different status, period or search.":"Create an invoice from a project and it will appear here.")}</span>${filtered?`<button type="button" class="press" data-act="invReset">${t("Show all invoices")}</button>`:`<button type="button" class="press" data-act="pickProject">${S_("plus",13)}${t("Create invoice")}</button>`}</div>`}
    </div></div>${I.menu?`<div class="menucatch" data-act="invMenu" data-m=""></div>`:""}`;
 }
 /* ---------- Client detail (ClientDetailView.swift) ---------- */
@@ -110,19 +107,22 @@ const clientInvoices=name=>INVOICES.filter(d=>projOf(d).client===name).sort((a,b
 function clientView(){
   const [name,company,phone]=CLIENTS[S.client], info=CLIENT_INFO[name]||{}, projs=clientProjects(name), invs=clientInvoices(name);
   const billed=invs.filter(d=>d.status!=="Draft").reduce((s,d)=>s+invTotal(d),0), paid=invs.filter(d=>d.status==="Paid").reduce((s,d)=>s+invTotal(d),0);
+  const overdue=invs.filter(isOverdue).length, owed=billed-paid;
   const acts=[["call","phone.fill","Call"],["text","message.fill","Text"],["email","envelope.fill","Email"]];
+  const count=n=>`<i class="hcount">${n}</i>`;
   return `<div class="full fade clientscr" style="background:var(--bgPale)">
-    <div style="position:absolute;top:62px;left:0;right:0;display:flex;align-items:center;gap:10px;padding:8px 20px 12px;background:#fff"><button type="button" class="circ" data-act="closeClient" aria-label="${esc(T("Back"))}">${S_("arrow.left",16)}</button><div style="flex:1"></div></div>
-    <div class="scrollv" style="top:126px;bottom:0"><div class="chead"><span class="cav">${name.split(" ").map(x=>x[0]).join("")}</span><b class="cname">${esc(name)}</b>${company?`<span class="csub">${esc(company)}</span>`:""}
-      <span class="csub">${esc(phone)}${info.email?" · "+esc(info.email):""}</span>
-      <div class="cacts">${acts.map(([k,ic,l])=>`<button type="button" class="cact press" data-act="clientAct" data-k="${k}">${S_(ic,16)}${t(l)}</button>`).join("")}</div></div>
-      <div class="stack" style="gap:20px;padding:20px 20px 60px">
-        <div class="dcard" style="padding:18px;display:flex;gap:10px"><div class="metric"><span>${t("Billed")}</span><b>${money(billed)}</b></div><div class="metric"><span>${t("Paid")}</span><b style="color:#1E7B34">${money(paid)}</b></div><div class="metric"><span>${t("Outstanding")}</span><b>${money(billed-paid)}</b></div></div>
-        <section class="stack" style="gap:12px"><span class="h20">${t("Projects")}</span>
-          ${projs.length?`<div class="ilist">${projs.map(p=>`<button type="button" class="irow" data-act="openProject" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.num)} · ${t(p.status)}</span></span><span class="iamt"><b>${whole(p.price)}</b><span style="color:var(--muted)">${S_("chevron.right",12)}</span></span></button>`).join("")}</div>`:`<div class="dcard" style="padding:18px;color:var(--secondary);font:400 15px var(--sf)">${t("No projects yet")}</div>`}</section>
-        <section class="stack" style="gap:12px"><span class="h20">${t("Invoices")}</span>
-          ${invs.length?`<div class="ilist">${invs.map(invRow).join("")}</div>`:`<div class="dcard" style="padding:18px;color:var(--secondary);font:400 15px var(--sf)">${t("No invoices yet")}</div>`}</section>
-        ${projs.length?`<button type="button" class="actbtn press" data-act="newClientInvoice" style="height:50px;border-radius:999px;padding:0 22px;font:600 17px var(--sf);justify-content:center;gap:8px">${S_("plus",15)}${t("New invoice")}</button>`:""}
+    <div class="cbar"><button type="button" class="circ" data-act="closeClient" aria-label="${esc(T("Back"))}">${S_("arrow.left",16)}</button></div>
+    <div class="scrollv" style="top:126px;bottom:0"><div class="chead"><span class="cav" aria-hidden="true">${name.split(" ").map(x=>x[0]).join("")}</span><b class="cname">${esc(name)}</b>${company?`<span class="ccomp">${esc(company)}</span>`:""}
+      <span class="csub">${esc(phone)}${info.email?`<i aria-hidden="true"></i>`+esc(info.email):""}</span>
+      <div class="cacts">${acts.map(([k,ic,l])=>`<button type="button" class="cact press" data-act="clientAct" data-k="${k}"${k==="email"&&!info.email?' data-off="1"':""}><span class="cai">${S_(ic,17)}</span>${t(l)}</button>`).join("")}</div></div>
+      <div class="stack" style="gap:24px;padding:20px 20px 60px">
+        <div class="dcard isumm"><div class="mrow">${metricHTML("Billed",billed)}${metricHTML("Paid",paid,GREEN)}${metricHTML("Outstanding",owed,overdue?RED:"")}</div>
+          ${overdue?`<div class="cnote">${S_("exclamationmark.circle",15)}${overdue===1?t("1 invoice overdue"):t("%@ invoices overdue",overdue)}</div>`:""}</div>
+        <section class="stack" style="gap:12px"><span class="h20">${t("Projects")}${count(projs.length)}</span>
+          ${projs.length?`<div class="ilist">${projs.map((p,i)=>`<button type="button" class="irow" data-act="openProject" data-id="${p.id}" style="animation-delay:${.04*i}s"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b class="wrap2">${esc(p.title)}</b><span>${esc(p.num)} · ${t(p.status)}</span></span><span class="iamt"><b>${money(p.price)}</b></span><span class="ichev">${S_("chevron.right",12)}</span></button>`).join("")}</div>`:`<div class="dcard cnone">${t("No projects yet")}</div>`}</section>
+        <section class="stack" style="gap:12px"><span class="h20">${t("Invoices")}${count(invs.length)}</span>
+          ${invs.length?`<div class="ilist">${invs.map((d,i)=>invRow(d,i,"client")).join("")}</div>`:`<div class="dcard cnone">${t("No invoices yet")}</div>`}</section>
+        ${projs.length?`<button type="button" class="actbtn press cnew" data-act="newClientInvoice">${S_("plus",15)}${t("New invoice")}</button>`:""}
       </div></div></div>`;
 }
 function clientAct(k){
@@ -139,7 +139,7 @@ function pickerSheet(){
   return `<div class="dim" data-act="closePicker"></div><div class="sheet picker" role="dialog" aria-modal="true" aria-labelledby="pkh">
     <div class="grab"></div><div class="pkhd"><b id="pkh">${t("Choose a project")}</b><button type="button" class="circ" data-act="closePicker" style="width:36px;height:36px" aria-label="${esc(T("Close"))}">${S_("xmark",13)}</button></div>
     <p class="pksub">${t("The invoice starts from the project's estimate.")}</p>
-    <div class="ilist" style="margin:0 20px">${PROJECTS.filter(p=>!S.pickerClient||p.client===S.pickerClient).map(p=>`<button type="button" class="irow" data-act="newInvoice" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.client)} · ${esc(p.num)}</span></span><span class="iamt"><b>${money(estTotal(ESTIMATES[p.id]))}</b><span style="color:var(--muted)">${S_("chevron.right",12)}</span></span></button>`).join("")}</div></div>`;
+    <div class="ilist" style="margin:0 20px">${PROJECTS.filter(p=>!S.pickerClient||p.client===S.pickerClient).map(p=>`<button type="button" class="irow" data-act="newInvoice" data-id="${p.id}"><span class="iic">${S_("folder.fill",17)}</span><span class="inm"><b>${esc(p.title)}</b><span>${esc(p.client)} · ${esc(p.num)}</span></span><span class="iamt"><b>${money(estTotal(ESTIMATES[p.id]))}</b></span><span class="ichev">${S_("chevron.right",12)}</span></button>`).join("")}</div></div>`;
 }
 /* ---------- Project tabs ---------- */
 function projInvoicesBody(p){
@@ -148,7 +148,7 @@ function projInvoicesBody(p){
   const create=`<button type="button" class="actbtn press" data-act="newInvoice" data-id="${p.id}" style="height:50px;border-radius:999px;padding:0 22px;font:600 17px var(--sf);display:flex;align-items:center;justify-content:center;gap:8px">${S_("plus",15)}${t(list.length?"New invoice":"Create from estimate")}</button>`;
   if(!list.length) return `<div class="dcard" style="padding:30px 24px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center"><span style="width:56px;height:56px;border-radius:50%;background:var(--pill);display:grid;place-items:center;color:var(--accent)">${S_("doc.plaintext.fill",24)}</span>
     <b style="font:700 20px var(--sf)">${t("Create an invoice")}</b><span style="font:400 15px/20px var(--sf);color:var(--secondary);white-space:pre-line">${t("Turn your estimate into an itemized\ninvoice and send it to your client\nto get paid.")}</span>${create}</div>`;
-  return `<div class="dcard" style="padding:18px;display:flex;gap:10px">${[["Estimate",est],["Invoiced",billed],["Left to bill",left]].map(([l,v])=>`<div class="metric"><span>${t(l)}</span><b>${money(v)}</b></div>`).join("")}</div>
+  return `<div class="dcard isumm"><div class="mrow">${[["Estimate",est],["Invoiced",billed],["Left to bill",left]].map(([l,v])=>metricHTML(l,v)).join("")}</div></div>
     <div class="ilist">${list.map(invRow).join("")}</div>${create}`;
 }
 function projEstimateBody(p){
@@ -171,63 +171,94 @@ function studioWin(){
   return studioReady.then(()=>studioFrame.contentWindow);
 }
 /* ---- Tab bar <-> editor dock: one glass capsule whose buttons change ----
-   The studio's dock sits on the tab bar's exact frame. While the editor slides in, a host-level capsule (#morphDock, above the
-   editor) takes over from the tab bar; its 4 buttons blur out and the editor's 5 blur in. When it settles, the editor's own dock
-   (same frame, same glass) is shown and the host capsule is removed, so only one capsule is ever visible. */
-const XEASE="cubic-bezier(.32,.72,0,1)", XSTAG=40;
+   The studio's dock sits on the tab bar's exact frame. While the editor is pushed in, a host-level capsule (#morphDock, above the
+   editor) takes over from the tab bar: the white selection pill glides from the app's tab to the editor's section while the 4 tab
+   icons blur out and the 5 section icons blur in. When it settles, the editor's own dock (same frame, same glass, same pill) is
+   shown and the host capsule is removed, so only one capsule is ever visible.
+   The page itself is a plain push: the editor comes in from the right with a soft shadow on its leading edge, the app page moves
+   30% left and dims, the app's title fades out early and the editor's title fades in late, so two headers are never both solid.
+   Motion tokens (one place): */
+const MOTION={open:480,close:420,reduced:150,ease:"cubic-bezier(.32,.72,0,1)",out:"cubic-bezier(.4,0,1,1)",stagger:40,iconOut:130,iconIn:260,iconDelay:70,headOut:130,rise:12};
+const XEASE=MOTION.ease, XSTAG=MOTION.stagger;
 const reduceMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 let xferBusy=Promise.resolve();
 const $id=i=>document.getElementById(i);
 function xferEls(){
-  const host=$id("studioHost"), root=$id("root"), phone=host.parentNode;
+  const host=$id("studioHost"), root=$id("root");
   let dim=$id("appdim"); if(!dim){dim=document.createElement("div"); dim.id="appdim"; dim.className="appdim"; host.before(dim);}
   let morph=$id("morphDock"); if(!morph){morph=document.createElement("div"); morph.id="morphDock"; morph.className="tabbar mdock"; morph.setAttribute("aria-hidden","true"); host.after(morph);}
   return {host,root,dim,morph};
 }
-const blurOut={opacity:0,transform:"translateY(6px)",filter:"blur(4px)"}, blurIn={opacity:1,transform:"translateY(0)",filter:"blur(0px)"};
+const blurOut={opacity:0,transform:"translateY(6px) scale(.92)",filter:"blur(4px)"}, blurIn={opacity:1,transform:"translateY(0) scale(1)",filter:"blur(0px)"};
 function stagger(list,from,to,o){return [...list].map((el,i)=>el.animate([from,to],{easing:XEASE,fill:"both",...o,delay:(o.delay||0)+i*XSTAG}))}
+/* Outgoing icons leave together and quickly; only the incoming set is staggered, so the capsule is never a row of leftovers. */
+const together=(list,from,to)=>[...list].map(el=>el.animate([from,to],{duration:MOTION.iconOut,easing:MOTION.out,fill:"both"}));
 function xferEnd(anims,done){return Promise.all(anims.map(a=>a.finished.catch(()=>0))).then(()=>{anims.forEach(a=>{try{a.cancel()}catch(e){}}); done&&done()})}
+/* Fills the host capsule with both icon sets and returns where the selection pill sits for each (x and width inside the capsule). */
+function morphSetup(morph,root,idock,withBar){
+  morph.innerHTML=`<span class="mpill"></span>`+(withBar?`<div class="mg a">${[...root.querySelectorAll(".tabbar button")].map(b=>b.outerHTML).join("")}</div>`:"")+`<div class="mg b">${idock.innerHTML}</div>`;
+  morph.classList.add("on");
+  const at=el=>el?{x:el.offsetLeft+el.parentNode.offsetLeft,w:el.offsetWidth}:null;
+  const b=at(morph.querySelector('.mg.b [aria-current="page"]'))||at(morph.querySelector(".mg.b button")), a=at(morph.querySelector(".mg.a button.on"))||b;
+  return {pill:morph.querySelector(".mpill"),a,b,as:morph.querySelectorAll(".mg.a button"),bs:morph.querySelectorAll(".mg.b button")};
+}
+const pillAt=r=>({transform:`translateX(${r.x}px)`,width:r.w+"px"});
+const fadeKF=(a,b)=>[{opacity:a},{opacity:b}];
 function xferIn(w,withBar){
-  const R=reduceMotion(), D=R?150:480, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
+  const R=reduceMotion(), D=R?MOTION.reduced:MOTION.open, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
   const app=doc.querySelector(".app"), actions=doc.querySelector(".actions"), wrap=doc.querySelector(".dock-wrap"), idock=doc.getElementById("dock");
-  morph.innerHTML=(withBar?`<div class="mg a">${[...root.querySelectorAll(".tabbar button")].map(b=>b.outerHTML).join("")}</div>`:"")+`<div class="mg b">${idock.innerHTML}</div>`;
-  morph.classList.add("on"); root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("on","busy"); host.setAttribute("aria-hidden","false"); dim.classList.add("show");
-  const A=[], opt={duration:D,easing:XEASE,fill:"both"};
-  const bs=morph.querySelectorAll(".mg.b button"), as=morph.querySelectorAll(".mg.a button");
+  const ttl=doc.querySelector(".bar .ttl"), back=doc.getElementById("backBtn"), heads=root.querySelectorAll(".appbg>.topnav,.appbg .ptitle");
+  const {pill,a,b,as,bs}=morphSetup(morph,root,idock,withBar);
+  root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("on","busy"); host.setAttribute("aria-hidden","false"); dim.classList.add("show");
+  const A=[], opt={duration:D,easing:XEASE,fill:"both"}, lin={duration:D,fill:"both"};
   if(R){
-    A.push(app.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}),actions.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}),wrap.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both",pseudoElement:"::before"}));
-    A.push(...[...bs].map(b=>b.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"})),...[...as].map(b=>b.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"})));
-    if(!withBar) A.push(morph.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"}));
+    Object.assign(pill.style,pillAt(b));
+    A.push(app.animate(fadeKF(0,1),lin),actions.animate(fadeKF(0,1),lin),wrap.animate(fadeKF(0,1),{...lin,pseudoElement:"::before"}));
+    A.push(...[...bs].map(x=>x.animate(fadeKF(0,1),lin)),...[...as].map(x=>x.animate(fadeKF(1,0),lin)));
+    if(!withBar) A.push(morph.animate(fadeKF(0,1),lin));
   } else {
+    // the push
     A.push(app.animate([{transform:"translateX(100%)"},{transform:"translateX(0)"}],opt));
-    A.push(root.animate([{transform:"translateX(0)"},{transform:"translateX(-30%)"}],opt),dim.animate([{opacity:0},{opacity:1}],opt));
-    A.push(wrap.animate([{opacity:0},{opacity:1}],{...opt,duration:D*.8,pseudoElement:"::before"}));
-    A.push(...stagger(as,blurIn,blurOut,{duration:170}));
-    A.push(...stagger(bs,blurOut,blurIn,{duration:230,delay:110}));
-    A.push(actions.animate([{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"translateY(0)"}],{...opt,duration:260,delay:210}));
+    A.push(root.animate([{transform:"translateX(0)"},{transform:"translateX(-30%)"}],opt),dim.animate(fadeKF(0,1),opt));
+    // header cross-fade: the app's title is gone before the editor's title is solid
+    A.push(...[...heads].map(x=>x.animate(fadeKF(1,0),{duration:MOTION.headOut,fill:"both"})));
+    A.push(ttl.animate([{opacity:0,transform:"translateX(40px)"},{opacity:1,transform:"translateX(0)"}],{...opt,duration:D*.7,delay:D*.3}));
+    A.push(back.animate([{opacity:0,transform:"scale(.8)"},{opacity:1,transform:"scale(1)"}],{...opt,duration:D*.55,delay:D*.3}));
+    A.push(wrap.animate(fadeKF(0,1),{...opt,duration:D*.8,pseudoElement:"::before"}));
+    // the capsule: pill glides, icons swap
+    Object.assign(pill.style,pillAt(b));
+    if(withBar) A.push(pill.animate([pillAt(a),pillAt(b)],{...opt,duration:D*.9}));
+    A.push(...together(as,blurIn,blurOut));
+    A.push(...stagger(bs,blurOut,blurIn,{duration:MOTION.iconIn,delay:MOTION.iconDelay}));
+    A.push(actions.animate([{opacity:0,transform:`translateY(${MOTION.rise}px)`},{opacity:1,transform:"translateY(0)"}],{...opt,duration:260,delay:210}));
     if(!withBar) A.push(morph.animate([{opacity:0,transform:"translateY(22px)"},{opacity:1,transform:"translateY(0)"}],{...opt,duration:D*.8}));
   }
   return xferEnd(A,()=>{ root.classList.add("xshift"); dim.classList.add("on"); de.classList.remove("xfer"); morph.classList.remove("on"); morph.innerHTML=""; host.classList.remove("busy"); });
 }
 function xferOut(withBar){
-  const w=studioFrame.contentWindow, R=reduceMotion(), D=R?150:420, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
+  const w=studioFrame.contentWindow, R=reduceMotion(), D=R?MOTION.reduced:MOTION.close, {host,root,dim,morph}=xferEls(), doc=w.document, de=doc.documentElement;
   const app=doc.querySelector(".app"), actions=doc.querySelector(".actions"), wrap=doc.querySelector(".dock-wrap"), idock=doc.getElementById("dock");
-  morph.innerHTML=(withBar?`<div class="mg a">${[...root.querySelectorAll(".tabbar button")].map(b=>b.outerHTML).join("")}</div>`:"")+`<div class="mg b">${idock.innerHTML}</div>`;
-  morph.classList.add("on"); root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("busy");
+  const ttl=doc.querySelector(".bar .ttl"), back=doc.getElementById("backBtn"), heads=root.querySelectorAll(".appbg>.topnav,.appbg .ptitle");
+  const {pill,a,b,as,bs}=morphSetup(morph,root,idock,withBar);
+  root.classList.add("morphing"); de.classList.add("xfer"); host.classList.add("busy");
   root.classList.remove("xshift"); dim.classList.remove("on");
-  const A=[], opt={duration:D,easing:XEASE,fill:"both"};
-  const bs=morph.querySelectorAll(".mg.b button"), as=morph.querySelectorAll(".mg.a button");
+  const A=[], opt={duration:D,easing:XEASE,fill:"both"}, lin={duration:D,fill:"both"};
   if(R){
-    A.push(app.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}),actions.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}),wrap.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both",pseudoElement:"::before"}),dim.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}));
-    A.push(...[...bs].map(b=>b.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"})),...[...as].map(b=>b.animate([{opacity:0},{opacity:1}],{duration:D,fill:"both"})));
-    if(!withBar) A.push(morph.animate([{opacity:1},{opacity:0}],{duration:D,fill:"both"}));
+    Object.assign(pill.style,pillAt(withBar?a:b));
+    A.push(app.animate(fadeKF(1,0),lin),actions.animate(fadeKF(1,0),lin),wrap.animate(fadeKF(1,0),{...lin,pseudoElement:"::before"}),dim.animate(fadeKF(1,0),lin));
+    A.push(...[...bs].map(x=>x.animate(fadeKF(1,0),lin)),...[...as].map(x=>x.animate(fadeKF(0,1),lin)));
+    if(!withBar) A.push(morph.animate(fadeKF(1,0),lin));
   } else {
     A.push(app.animate([{transform:"translateX(0)"},{transform:"translateX(100%)"}],opt));
-    A.push(root.animate([{transform:"translateX(-30%)"},{transform:"translateX(0)"}],opt),dim.animate([{opacity:1},{opacity:0}],opt));
-    A.push(wrap.animate([{opacity:1},{opacity:0}],{...opt,duration:D*.7,pseudoElement:"::before"}));
-    A.push(actions.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:"translateY(12px)"}],{...opt,duration:170}));
-    A.push(...stagger(bs,blurIn,blurOut,{duration:170}));
-    A.push(...stagger(as,blurOut,blurIn,{duration:230,delay:120}));
+    A.push(root.animate([{transform:"translateX(-30%)"},{transform:"translateX(0)"}],opt),dim.animate(fadeKF(1,0),opt));
+    A.push(ttl.animate(fadeKF(1,0),{duration:MOTION.headOut,fill:"both"}),back.animate(fadeKF(1,0),{duration:MOTION.headOut,fill:"both"}));
+    A.push(...[...heads].map(x=>x.animate(fadeKF(0,1),{...opt,duration:D*.7,delay:D*.25})));
+    A.push(wrap.animate(fadeKF(1,0),{...opt,duration:D*.7,pseudoElement:"::before"}));
+    A.push(actions.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:`translateY(${MOTION.rise}px)`}],{...opt,duration:170}));
+    Object.assign(pill.style,pillAt(withBar?a:b));
+    if(withBar) A.push(pill.animate([pillAt(b),pillAt(a)],{...opt,duration:D*.9}));
+    A.push(...together(bs,blurIn,blurOut));
+    A.push(...stagger(as,blurOut,blurIn,{duration:MOTION.iconIn,delay:MOTION.iconDelay}));
     if(!withBar) A.push(morph.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:"translateY(22px)"}],{...opt,duration:D*.8,delay:D*.2}));
   }
   return xferEnd(A,()=>{ resetStudioUI(); });

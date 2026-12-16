@@ -72,10 +72,7 @@ struct ClientDetailView: View {
     }
     private var billed: Double { invoices.filter { !InvoicesView.isStatus($0, "Draft") }.reduce(0) { $0 + $1.total } }
     private var paid: Double { invoices.filter { InvoicesView.isStatus($0, "Paid") }.reduce(0) { $0 + $1.total } }
-
-    private func money(_ value: Double) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(appLocale))
-    }
+    private var overdueCount: Int { invoices.filter { InvoicesView.isOverdue($0) }.count }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -86,7 +83,7 @@ struct ClientDetailView: View {
                     VStack(spacing: 0) {
                         profile(client)
 
-                        VStack(spacing: 20) {
+                        VStack(spacing: 24) {
                             totalsCard
                             projectsSection
                             invoicesSection
@@ -181,28 +178,32 @@ struct ClientDetailView: View {
     }
 
     private func profile(_ client: Client) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             Text(client.initials)
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundColor(AppBrand.accent)
-                .frame(width: 84, height: 84)
-                .background(AppGray.pill)
+                .font(.system(size: 27, weight: .semibold))
+                .kerning(0.5)
+                .foregroundColor(.white)
+                .frame(width: 76, height: 76)
+                .background(LinearGradient(colors: [AppBrand.dark, AppBrand.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .clipShape(Circle())
-                .padding(.bottom, 8)
+                .shadow(color: AppBrand.dark.opacity(0.3), radius: 10, x: 0, y: 8)
+                .padding(.bottom, 10)
+                .accessibilityHidden(true)
             Text(client.name)
                 .font(.system(size: 26, weight: .bold))
-                .foregroundColor(.black)
+                .foregroundColor(AppGray.ink)
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             if !client.company.isEmpty {
                 Text(client.company)
-                    .font(.system(size: 15))
-                    .foregroundColor(AppGray.secondary)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(AppGray.itemText)
             }
-            let contact = [client.phone, client.email].filter { !$0.isEmpty }.joined(separator: " · ")
+            let contact = [client.phone, client.email].filter { !$0.isEmpty }.joined(separator: "  ·  ")
             if !contact.isEmpty {
                 Text(contact)
-                    .font(.system(size: 15))
-                    .foregroundColor(AppGray.secondary)
+                    .font(.system(size: 14))
+                    .foregroundColor(InvoiceTheme.secondaryText)
                     .multilineTextAlignment(.center)
             }
 
@@ -211,31 +212,36 @@ struct ClientDetailView: View {
                 actionButton("message.fill", L("Text"), enabled: !client.phone.isEmpty) { open("sms", client.phone) }
                 actionButton("envelope.fill", L("Email"), enabled: !client.email.isEmpty) { open("mailto", client.email) }
             }
-            .padding(.top, 14)
+            .padding(.top, 16)
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 22)
+        .padding(.top, 4)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity)
         .background(Color.white)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.08)).frame(height: 0.5) }
     }
 
+    /// A contact tile: icon over label, 64 pt tall. Without a phone or email it is greyed out and does nothing.
     private func actionButton(_ icon: String, _ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         HapticButton(action: action) {
-            HStack(spacing: 8) {
+            VStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(height: 20)
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .foregroundColor(AppBrand.accent)
+            .foregroundColor(enabled ? AppBrand.accent : AppGray.muted)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(AppBrand.accent.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(height: 64)
+            .background(enabled ? InvoiceTheme.tint : AppGray.pill)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidGlassPressStyle())
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
     }
 
     private func open(_ scheme: String, _ value: String) {
@@ -245,39 +251,53 @@ struct ClientDetailView: View {
     }
 
     private var totalsCard: some View {
-        HStack(alignment: .top, spacing: 10) {
-            metric(L("Billed"), money(billed), color: AppGray.ink)
-            metric(L("Paid"), money(paid), color: Color(hex: 0x1E7B34))
-            metric(L("Outstanding"), money(max(0, billed - paid)), color: AppGray.ink)
+        let owed = max(0, billed - paid)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                MoneyMetric(label: L("Billed"), value: billed)
+                MoneyMetric(label: L("Paid"), value: paid, color: InvoiceTheme.paid)
+                MoneyMetric(label: L("Outstanding"), value: owed, color: overdueCount > 0 ? InvoiceTheme.overdue : AppGray.ink)
+            }
+            if overdueCount > 0 {
+                Rectangle().fill(AppGray.badge).frame(height: 0.5)
+                Label(
+                    overdueCount == 1 ? L("1 invoice overdue") : L("%@ invoices overdue", overdueCount.formatted()),
+                    systemImage: "exclamationmark.circle"
+                )
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(InvoiceTheme.overdue)
+                .padding(.top, -2)
+            }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
     }
 
-    private func metric(_ label: String, _ value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(size: 13))
-                .foregroundColor(AppGray.secondary)
-            Text(value)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(color)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+    /// A section title with the number of rows beside it, like the counts in the filter chips.
+    private func sectionTitle(_ title: String, count: Int) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(AppGray.ink)
+            Text(count.formatted())
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(InvoiceTheme.secondaryText)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 22, minHeight: 22)
+                .background(Color(UIColor.systemGray).opacity(0.14))
+                .clipShape(Capsule())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var projectsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("Projects"))
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(AppGray.ink)
+            sectionTitle(L("Projects"), count: projects.count)
             if projects.isEmpty {
                 emptyNote(L("No projects yet"))
             } else {
@@ -299,19 +319,27 @@ struct ClientDetailView: View {
                                     Text(project.title)
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundColor(AppGray.ink)
-                                        .lineLimit(1)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
                                     Text("\(project.projectNumber) · \(L(project.workflowStatus))")
                                         .font(.system(size: 13))
-                                        .foregroundColor(AppGray.secondary)
+                                        .foregroundColor(InvoiceTheme.secondaryText)
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 8)
+                                Text(MoneyText.string(project.price))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(AppGray.ink)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(AppGray.muted)
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 14)
+                            .frame(minHeight: 72)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -324,16 +352,14 @@ struct ClientDetailView: View {
 
     private var invoicesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("Invoices"))
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(AppGray.ink)
+            sectionTitle(L("Invoices"), count: invoices.count)
             if invoices.isEmpty {
                 emptyNote(L("No invoices yet"))
             } else {
                 listCard {
                     ForEach(Array(invoices.enumerated()), id: \.element.id) { index, invoice in
                         HapticButton { editingInvoice = invoice } label: {
-                            InvoiceListRow(invoice: invoice, clientName: client?.name ?? "")
+                            InvoiceListRow(invoice: invoice, title: invoice.title)
                         }
                         .buttonStyle(.plain)
                         if index < invoices.count - 1 { rowDivider }
@@ -356,8 +382,9 @@ struct ClientDetailView: View {
             .frame(height: 50)
             .background(AppBrand.accent)
             .clipShape(Capsule())
+            .shadow(color: AppBrand.accent.opacity(0.3), radius: 10, x: 0, y: 8)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidGlassPressStyle())
     }
 
     /// One project goes straight to the editor; several open the project picker limited to this client.
@@ -399,7 +426,7 @@ struct ClientDetailView: View {
     private func emptyNote(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 15))
-            .foregroundColor(AppGray.secondary)
+            .foregroundColor(InvoiceTheme.secondaryText)
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white)
@@ -409,15 +436,16 @@ struct ClientDetailView: View {
     private func listCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
-            .shadow(color: AppBrand.dark.opacity(0.06), radius: 14, x: 0, y: 6)
+            // Same radius and shadow as the other white cards on this screen
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
     }
 
     private var rowDivider: some View {
         Rectangle()
-            .fill(AppGray.badge)
-            .frame(height: 0.7)
+            .fill(Color(UIColor.separator))
+            .frame(height: 0.5)
             .padding(.leading, 74)
     }
 }
@@ -430,11 +458,11 @@ struct ClientRow: View {
         HStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(AppGray.pill)
+                    .fill(InvoiceTheme.tint)
                     .frame(width: 44, height: 44)
                 Text(client.initials)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(AppGray.secondary)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(AppBrand.accent)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(client.name)

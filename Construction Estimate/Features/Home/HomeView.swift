@@ -344,17 +344,64 @@ struct EditorDock: Equatable {
     }
 }
 
-/// Items fade and blur out/in (opacity, 4 pt blur, 6 pt rise) while the capsule itself stays put.
-private struct DockItemsTransition: ViewModifier {
-    let blur: CGFloat
-    let opacity: Double
-    let offset: CGFloat
+/// Timing for the tab bar ⇄ editor dock morph. Mirrors `MOTION` in docs/previews/src/app-invoices.js.
+enum DockMotion {
+    /// The page push and the selection pill's glide.
+    static let open: Double = 0.48
+    static let close: Double = 0.42
+    /// Icons that leave go together and quickly; icons that arrive are staggered.
+    static let iconOut: Double = 0.13
+    static let iconIn: Double = 0.26
+    static let iconDelay: Double = 0.07
+    static let stagger: Double = 0.04
+    static let reduced: Double = 0.15
+    static let blur: CGFloat = 4
+    static let rise: CGFloat = 6
+    static let itemSpacing: CGFloat = 4
+    static let itemHeight: CGFloat = 54
+}
+
+/// One dock item's presence: blurred, lowered and slightly smaller while hidden. With Reduce Motion it only fades.
+private struct DockItemPresence: ViewModifier {
+    let visible: Bool
+    let index: Int
+    let reduceMotion: Bool
+
+    private var animation: Animation {
+        if reduceMotion { return .easeInOut(duration: DockMotion.reduced) }
+        return visible
+            ? .smooth(duration: DockMotion.iconIn).delay(DockMotion.iconDelay + Double(index) * DockMotion.stagger)
+            : .easeIn(duration: DockMotion.iconOut)
+    }
 
     func body(content: Content) -> some View {
         content
-            .blur(radius: blur)
-            .opacity(opacity)
-            .offset(y: offset)
+            .blur(radius: visible || reduceMotion ? 0 : DockMotion.blur)
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible || reduceMotion ? 0 : DockMotion.rise)
+            .scaleEffect(visible || reduceMotion ? 1 : 0.92)
+            .animation(animation, value: visible)
+    }
+}
+
+/// The soft fade under the floating tab bar: content dissolves before it reaches the glass, so nothing coloured
+/// (an Overdue pill, a green amount) tints the bar and row text never collides with the tab titles.
+struct TabBarScrollEdge: View {
+    private let fog = Color(hex: 0xECF2FB)
+
+    var body: some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(fog.opacity(0.82))
+            .mask(
+                LinearGradient(
+                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.24), .init(color: .black, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .frame(height: 126)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -372,44 +419,64 @@ struct BottomTabBar: View {
 
     private let brandBlue = AppBrand.accent
 
-    @Namespace private var selection
     @Namespace private var dockSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The editor's items stay in the capsule while they blur out after the editor has closed.
+    @State private var lastEditor: EditorDock?
 
-    private var itemsTransition: AnyTransition {
-        if reduceMotion { return .opacity }
-        return .modifier(
-            active: DockItemsTransition(blur: 4, opacity: 0, offset: 6),
-            identity: DockItemsTransition(blur: 0, opacity: 1, offset: 0)
-        )
-    }
+    private var editing: Bool { editor != nil }
 
-    /// A floating Liquid Glass dock; a glass pill slides to the chosen tab. When an editor opens, the capsule
-    /// stays where it is and its items cross-fade to the editor's sections (and back when it closes).
+    /// A floating Liquid Glass dock. One white pill marks the selection; when an editor opens, the capsule stays
+    /// where it is, the pill glides from the app's tab to the editor's section, the four tab icons blur out
+    /// together and the editor's icons blur in one after another (and the reverse when it closes).
     var body: some View {
         ZStack {
-            if let editor {
-                editorItems(editor)
-                    .transition(itemsTransition)
-            } else {
-                tabItems
-                    .transition(itemsTransition)
+            tabItems
+                .allowsHitTesting(!editing)
+                .accessibilityHidden(editing)
+            if let dock = editor ?? lastEditor {
+                editorItems(dock)
+                    .allowsHitTesting(editing)
+                    .accessibilityHidden(!editing)
             }
         }
+        .background { GeometryReader { proxy in selectionPill(width: proxy.size.width) } }
         .padding(5)
         .glassEffect(.regular.tint(.white.opacity(0.25)).interactive(), in: Capsule())
         .matchedGeometryEffect(id: "dock", in: dockSpace)
         .shadow(color: AppBrand.dark.opacity(0.14), radius: 20, y: 10)
         .padding(.horizontal, 22)
         .padding(.bottom, 26)
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.45), value: editor != nil)
+        .onChange(of: editor, initial: true) { _, dock in
+            if let dock { lastEditor = dock }
+        }
+    }
+
+    /// The selection pill is one view for both item sets, so it glides and resizes instead of blinking.
+    private func selectionPill(width: CGFloat) -> some View {
+        let dock = editor
+        let count = CGFloat(max(1, dock?.items.count ?? tabs.count))
+        let index = CGFloat(dock.map { d in d.items.firstIndex { $0.id == d.selectedID } ?? 0 } ?? selectedIndex)
+        let itemWidth = max(0, (width - DockMotion.itemSpacing * (count - 1)) / count)
+        return Capsule()
+            .fill(.white.opacity(0.75))
+            .shadow(color: AppBrand.dark.opacity(0.12), radius: 7, y: 4)
+            .frame(width: itemWidth, height: DockMotion.itemHeight)
+            .offset(x: index * (itemWidth + DockMotion.itemSpacing))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(
+                reduceMotion ? .easeInOut(duration: DockMotion.reduced) : .smooth(duration: editing ? DockMotion.open : DockMotion.close),
+                value: editing
+            )
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: dock?.selectedID)
+            .accessibilityHidden(true)
     }
 
     private var tabItems: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DockMotion.itemSpacing) {
             ForEach(0..<tabs.count, id: \.self) { index in
                 HapticButton(action: {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.7)) {
+                    withAnimation(reduceMotion ? .easeInOut(duration: DockMotion.reduced) : .spring(response: 0.42, dampingFraction: 0.78)) {
                         selectedIndex = index
                     }
                 }) {
@@ -419,48 +486,41 @@ struct BottomTabBar: View {
                             .symbolEffect(.bounce, value: selectedIndex == index)
                         Text(L(tabs[index].label))
                             .font(.system(size: 11, weight: selectedIndex == index ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundColor(selectedIndex == index ? brandBlue : AppGray.ink)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background {
-                        if selectedIndex == index {
-                            Capsule()
-                                .fill(.white.opacity(0.7))
-                                .shadow(color: AppBrand.dark.opacity(0.10), radius: 8, y: 3)
-                                .matchedGeometryEffect(id: "tab", in: selection)
-                        }
-                    }
+                    .frame(height: DockMotion.itemHeight)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(LiquidGlassPressStyle(pressedScale: 0.9))
+                .accessibilityAddTraits(selectedIndex == index ? .isSelected : [])
+                .modifier(DockItemPresence(visible: !editing, index: index, reduceMotion: reduceMotion))
             }
         }
     }
 
-    private func editorItems(_ editor: EditorDock) -> some View {
-        HStack(spacing: 4) {
-            ForEach(editor.items) { item in
-                HapticButton(action: { editor.onSelect(item.id) }) {
+    private func editorItems(_ dock: EditorDock) -> some View {
+        HStack(spacing: DockMotion.itemSpacing) {
+            ForEach(Array(dock.items.enumerated()), id: \.element.id) { index, item in
+                HapticButton(action: { dock.onSelect(item.id) }) {
                     VStack(spacing: 2) {
                         Image(systemName: item.icon)
                             .font(.system(size: 19))
                         Text(L(item.label))
                             .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .foregroundColor(editor.selectedID == item.id ? brandBlue : AppGray.ink)
+                    .foregroundColor(dock.selectedID == item.id ? brandBlue : AppGray.itemText)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background {
-                        if editor.selectedID == item.id {
-                            Capsule()
-                                .fill(.white.opacity(0.7))
-                                .shadow(color: AppBrand.dark.opacity(0.10), radius: 8, y: 3)
-                        }
-                    }
+                    .frame(height: DockMotion.itemHeight)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(LiquidGlassPressStyle(pressedScale: 0.9))
+                .accessibilityAddTraits(dock.selectedID == item.id ? .isSelected : [])
+                .modifier(DockItemPresence(visible: editing, index: index, reduceMotion: reduceMotion))
             }
         }
     }

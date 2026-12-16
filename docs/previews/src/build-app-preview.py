@@ -15,78 +15,127 @@ STUDIO = HERE.parent / "invoice-studio.html"
 APPJS = HERE / "app-invoices.js"
 
 CSS = r"""
-/* ===== Invoices and the Invoice Studio (sizes are iPhone points: 1 px here = 1 pt) ===== */
-.pmenu{display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:var(--pill);font:500 14px/18px var(--sf);color:var(--ink)!important}
-.pmenu svg{color:var(--secondary)}
-.isumm{padding:18px;display:flex;flex-direction:column;gap:16px;position:relative}
+/* ===== Invoices, client detail and the Invoice Studio host (sizes are iPhone points: 1 px here = 1 pt) =====
+   Tokens used here come from the app (:root): --ink, --secondary, --accent, --dark, --light, --pill, --badge, --border.
+   Local additions: --sec2 is secondary text that still reads 4.5:1 on white; --tint is the accent wash behind icons and quiet buttons. */
+#root{--sec2:#6C6C75;--tint:rgba(29,82,151,.08);--card-shadow:inset 0 0 0 .5px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04);--ease-out:cubic-bezier(.2,.9,.25,1)}
+/* Scroll edge under the floating tab bar (the editor's dock has the same one): content dissolves before it reaches the glass,
+   so nothing coloured (an Overdue pill, a green amount) tints the bar and labels never collide with the tab titles. */
+.tabedge{position:absolute;left:0;right:0;bottom:0;height:126px;z-index:6;pointer-events:none;background:linear-gradient(rgba(236,242,251,0),rgba(236,242,251,.82) 30px,rgba(236,242,251,.95));-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask-image:linear-gradient(transparent,#000 30px);mask-image:linear-gradient(transparent,#000 30px)}
+.tabbar button:focus-visible{outline-offset:-3px}
+/* Touch targets: chips are 38 pt and the period menu 32 pt tall, the tappable area is 44 pt */
+.chip,.pmenu{position:relative}
+.chip::after{content:"";position:absolute;inset:-3px 0}
+.pmenu::after{content:"";position:absolute;inset:-6px -4px}
+.chip{transition:background-color .18s,box-shadow .18s,color .18s}
+.chip:active{transform:scale(.96)}
+.pcard,.crow{transition:transform .28s var(--ease-out)}
+.pcard:active,.crow:active{transform:scale(.98);transition-duration:.09s}
+.crow .av{background:var(--tint);color:var(--accent);font-weight:600}
+/* Compact money metrics (Invoices summary, client page, project Invoices tab): two decimals, cents set small */
+.mrow{display:flex;gap:10px}
+.mrow .metric b{margin-top:4px;font:700 18px/22px var(--sf);letter-spacing:-.3px}
+.mrow .metric b small{font:600 12px/1 var(--sf);letter-spacing:0;opacity:.6}
+.mrow .metric span{line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pmenu{display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:var(--pill);font:500 14px/18px var(--sf);color:var(--ink)!important;transition:background-color .18s}
+.pmenu:active,.pmenu[aria-expanded="true"]{background:var(--badge)}
+.pmenu svg{color:var(--secondary);transition:transform .22s var(--ease-out)}
+.pmenu[aria-expanded="true"] svg{transform:rotate(180deg)}
+.isumm{padding:18px;display:flex;flex-direction:column;gap:14px;position:relative}
 .ish{display:flex;justify-content:space-between;align-items:center}
-.ish>b{font:600 17px var(--sf);color:var(--ink)}
-.isearch{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px var(--border);color:var(--secondary)}
-.isearch input{flex:1;min-width:0;border:0;outline:none;background:none;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink)}
-.icard{animation:rowin .32s cubic-bezier(.2,.9,.25,1) both}
-.icard .t{font:600 17px/22px var(--sf)}
-.icard .pt{font:400 14px/19px var(--sf);color:var(--secondary)}
-.icard .bot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:2px}
-.icard .p{padding-bottom:0}
+.ish>b{font:600 17px/22px var(--sf);color:var(--ink)}
+.isearch{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:12px;background:#fff;box-shadow:var(--card-shadow);color:var(--sec2);transition:box-shadow .18s}
+.isearch:focus-within{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px rgba(29,82,151,.14)}
+.isearch input{flex:1;min-width:0;height:44px;border:0;outline:none;background:none;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink);caret-color:var(--accent)}
+.isearch input:focus-visible{outline:none}
+.isearch input::placeholder{color:var(--sec2);opacity:1}
+.isearch input::-webkit-search-cancel-button{display:none}
+.isearch input::selection{background:rgba(29,82,151,.2)}
+.iclear{flex:none;width:44px;height:44px;margin-right:-14px;display:grid;place-items:center}
+.iclear svg{box-sizing:border-box;width:18px;height:18px;padding:4.5px;border-radius:50%;background:var(--muted);color:#fff}
+.icard{animation:rowin .32s var(--ease-out) both}
+.icard .num{min-height:21px}
+.icard .t{font:600 17px/22px var(--sf);letter-spacing:-.2px}
+.icard .pt{font:400 14px/19px var(--sf);color:var(--sec2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icard .bot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:4px}
+.icard .p{padding-bottom:0;letter-spacing:-.2px}
 .icard .due{font:500 13px/18px var(--sf);white-space:nowrap}
-.chead{background:#fff;padding:6px 20px 22px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
-.cav{width:84px;height:84px;border-radius:50%;background:var(--pill);color:var(--accent);display:grid;place-items:center;font:600 30px var(--sf);margin-bottom:8px}
-.cname{font:700 26px/32px var(--sf);color:#000}
-.csub{font:400 15px/20px var(--sf);color:var(--secondary)}
-.cacts{display:flex;gap:10px;width:100%;margin-top:14px}
-.cact{flex:1;height:44px;border-radius:12px;background:rgba(29,82,151,.08);color:var(--accent)!important;display:flex;align-items:center;justify-content:center;gap:8px;font:600 15px var(--sf)}
-/* Editor host: transparent so the app stays visible while the editor slides in. Tab bar <-> dock morph: see xferIn / xferOut. */
+/* Client detail: white header like the project page, navy avatar, three contact tiles */
+.cbar{position:absolute;top:62px;left:0;right:0;height:64px;display:flex;align-items:center;padding:8px 20px 12px;background:#fff}
+.chead{background:#fff;padding:4px 20px 20px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;box-shadow:0 .5px 0 rgba(0,0,0,.08)}
+.cav{width:76px;height:76px;border-radius:50%;background:linear-gradient(145deg,var(--dark),var(--accent));color:#fff;display:grid;place-items:center;font:600 27px var(--sf);letter-spacing:.5px;margin-bottom:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 12px 22px -14px rgba(11,46,90,.7)}
+.cname{font:700 26px/32px var(--sf);letter-spacing:-.3px;color:var(--ink);text-wrap:balance}
+.ccomp{font:500 15px/20px var(--sf);color:var(--itemText)}
+.csub{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px 8px;font:400 14px/19px var(--sf);color:var(--sec2);overflow-wrap:anywhere}
+.csub i{width:3px;height:3px;border-radius:50%;background:var(--muted)}
+.cacts{display:flex;gap:10px;width:100%;margin-top:16px}
+.cact{flex:1;min-width:0;height:64px;border-radius:14px;background:var(--tint);color:var(--accent)!important;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font:600 13px/16px var(--sf)}
+.cact .cai{display:grid;place-items:center;height:20px}
+.cact[data-off]{background:var(--pill);color:var(--muted)!important}
+.cnote{display:flex;align-items:center;gap:6px;padding-top:12px;border-top:.5px solid var(--badge);font:500 13px/18px var(--sf);color:#B42318}
+.cnone{padding:18px;color:var(--sec2);font:400 15px/20px var(--sf)}
+.cnew{height:50px;border-radius:999px;padding:0 22px;font:600 17px var(--sf);justify-content:center;gap:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 10px 20px -12px rgba(29,82,151,.6)}
+.hcount{display:inline-grid;place-items:center;min-width:22px;height:22px;margin-left:8px;padding:0 6px;border-radius:11px;background:rgba(60,60,67,.08);font:600 12px/1 var(--sf);font-style:normal;color:var(--sec2);vertical-align:2px}
+/* Editor host: transparent so the app stays visible while the editor is pushed in. Tab bar <-> dock morph: see xferIn / xferOut. */
 .studiohost{position:absolute;inset:0;z-index:80;background:transparent;visibility:hidden}
 .studiohost.on{visibility:visible}
 .studiohost.busy{pointer-events:none}
 .studiohost iframe{display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:light}
-.appdim{position:absolute;inset:0;z-index:79;background:rgba(11,46,90,.16);pointer-events:none;opacity:0;visibility:hidden}
+.appdim{position:absolute;inset:0;z-index:79;background:rgba(11,46,90,.22);pointer-events:none;opacity:0;visibility:hidden}
 .appdim.show{visibility:visible}.appdim.on{opacity:1}
 #root.morphing .tabbar{visibility:hidden}
 #root.xshift{transform:translateX(-30%)}
 .mdock{display:none;height:64px;z-index:85;pointer-events:none}
 .mdock.on{display:block}
+.mdock .mpill{position:absolute;left:0;top:5px;height:54px;border-radius:999px;background:rgba(255,255,255,.75);box-shadow:0 6px 14px -6px rgba(11,46,90,.25);will-change:transform,width}
 .mdock .mg{position:absolute;inset:5px;display:flex;gap:4px}
-.mdock .mg button{flex:1 1 0;min-width:0;height:54px;transition:none}
+.mdock .mg button{flex:1 1 0;min-width:0;height:54px;transition:none;background:none!important;box-shadow:none!important;will-change:transform,opacity,filter}
 .mdock button.on svg{animation:none}
 .mdock .b button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:600 10px/12px var(--sf);letter-spacing:.1px;color:#4D4D54!important}
 .mdock .b button svg{width:24px;height:24px}
-.mdock .b button[aria-current="page"]{background:rgba(255,255,255,.75);color:var(--accent)!important;box-shadow:0 6px 14px -6px rgba(11,46,90,.25)}
-.imenu{position:absolute;z-index:6;min-width:220px;padding:6px 0;border-radius:14px;background:rgba(250,250,252,.94);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 18px 50px -12px rgba(11,46,90,.35),inset 0 0 0 .5px rgba(0,0,0,.06);animation:menuin .22s cubic-bezier(.2,.9,.25,1);transform-origin:top center}
+.mdock .b button[aria-current="page"]{color:var(--accent)!important}
+.imenu{position:absolute;z-index:6;min-width:220px;padding:6px 0;border-radius:14px;background:rgba(250,250,252,.94);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 18px 50px -12px rgba(11,46,90,.35),inset 0 0 0 .5px rgba(0,0,0,.06);animation:menuin .22s var(--ease-out);transform-origin:top right}
 .imenu button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 16px;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink);text-align:left}
+.imenu button:active{background:rgba(60,60,67,.08)}
+.imenu button svg{color:var(--accent)}
 .imenu button i{width:14px;flex:none}
 .imenu button+button{border-top:.5px solid rgba(60,60,67,.18)}
 @keyframes menuin{from{opacity:0;transform:scale(.92)}}
 .menucatch{position:absolute;inset:0;z-index:5}
-.isearch input{flex:1;min-width:0;border:0;outline:none;background:none;font:400 17px/22px var(--sf);letter-spacing:-.41px;color:var(--ink)}
-.ilist{background:#fff;border-radius:20px;overflow:hidden;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05),0 6px 14px -6px rgba(11,46,90,.08)}
-.irow{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;padding:14px 16px;text-align:left;position:relative;animation:rowin .32s cubic-bezier(.2,.9,.25,1) both}
-.irow+.irow::before{content:"";position:absolute;top:0;left:74px;right:0;height:.7px;background:var(--badge)}
+.ilist{background:#fff;border-radius:14px;overflow:hidden;box-shadow:var(--card-shadow)}
+.irow{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;padding:14px 16px;text-align:left;position:relative;animation:rowin .32s var(--ease-out) both}
+.irow+.irow::before{content:"";position:absolute;top:0;left:74px;right:0;height:.5px;background:rgba(60,60,67,.18)}
 .irow:active{background:rgba(29,82,151,.05)}
+.irow:focus-visible{outline-offset:-3px;border-radius:14px}
 @keyframes rowin{from{opacity:0;transform:translateY(6px)}}
-.iic{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;background:rgba(29,82,151,.08);color:var(--accent)}
+.iic{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;background:var(--tint);color:var(--accent)}
 .inm{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .inm b{font:600 16px/21px var(--sf);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.inm span{font:400 13px/18px var(--sf);color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inm b.wrap2{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.inm span{font:400 13px/18px var(--sf);color:var(--sec2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .iamt{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none}
 .iamt b{font:600 16px/21px var(--sf);color:var(--ink);font-variant-numeric:tabular-nums}
+.ichev{flex:none;margin-left:-6px;color:var(--muted);display:grid}
 .ipill{padding:3px 8px;border-radius:999px;font:600 11.5px/15px var(--sf);white-space:nowrap}
-.iempty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 24px;text-align:center;background:#fff;border-radius:20px;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05)}
-.iempty .ie{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--light),var(--accent))}
-.iempty b{font:600 17px/22px var(--sf)}
-.iempty span{font:400 14px/19px var(--sf);color:var(--secondary)}
-.iempty button{font:600 15px/20px var(--sf);color:var(--accent);min-height:44px}
+.iempty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:30px 24px 26px;text-align:center;background:#fff;border-radius:14px;box-shadow:var(--card-shadow)}
+.iempty .ie{width:52px;height:52px;margin-bottom:8px;border-radius:14px;display:grid;place-items:center;color:var(--accent);background:var(--tint)}
+.iempty>b{font:600 17px/22px var(--sf);color:var(--ink)}
+.iempty>span{max-width:270px;font:400 14px/19px var(--sf);color:var(--sec2);text-wrap:balance}
+.iempty button{display:inline-flex;align-items:center;gap:6px;height:44px;margin-top:12px;padding:0 20px;border-radius:999px;background:var(--accent);color:#fff!important;font:600 15px/20px var(--sf)}
+.iempty button[data-act="invReset"]{background:var(--tint);color:var(--accent)!important}
 .picker{padding-bottom:34px}
 .picker .grab{width:36px;height:5px;border-radius:3px;background:rgba(60,60,67,.3);margin:6px auto 0}
 .pkhd{display:flex;align-items:center;justify-content:space-between;padding:12px 20px 0}
 .pkhd b{font:600 22px/28px var(--sf);letter-spacing:-.26px}
-.pksub{margin:4px 20px 14px;font:400 15px/20px var(--sf);color:var(--secondary)}
+.pksub{margin:4px 20px 14px;font:400 15px/20px var(--sf);color:var(--sec2)}
 .estcard{cursor:pointer}
 .estcard:active{transform:scale(.98)}
 .setrow{display:flex;align-items:center;gap:12px;width:100%;text-align:left}
-.apptoast{position:absolute;left:50%;bottom:112px;z-index:90;transform:translate(-50%,16px);opacity:0;padding:12px 18px;border-radius:999px;background:rgba(20,20,25,.88);color:#fff;font:600 15px/20px var(--sf);white-space:nowrap;pointer-events:none;transition:opacity .24s,transform .24s cubic-bezier(.2,.9,.25,1)}
+.apptoast{position:absolute;left:50%;bottom:112px;z-index:90;transform:translate(-50%,16px);opacity:0;padding:12px 18px;border-radius:999px;background:rgba(20,20,25,.88);color:#fff;font:600 15px/20px var(--sf);white-space:nowrap;max-width:calc(100% - 40px);overflow:hidden;text-overflow:ellipsis;pointer-events:none;transition:opacity .24s,transform .24s var(--ease-out)}
 .apptoast.on{opacity:1;transform:translate(-50%,0)}
-@media (prefers-reduced-motion: reduce){.irow,.icard,.imenu{animation:none}}
+/* Re-rendering the same screen (typing in search, opening the editor) must not replay the list entrance */
+#root.still .irow,#root.still .icard{animation:none}
+@media (prefers-reduced-motion: reduce){.irow,.icard,.imenu{animation:none}.pcard:active,.crow:active,.chip:active{transform:none}}
 """
 
 ES = r"""
@@ -99,7 +148,7 @@ Object.assign(ES,{"Invoices":"Facturas","Back":"Atrás","All time":"Todo el tiem
 "The invoice starts from the project's estimate.":"La factura parte del presupuesto del proyecto.","Due today":"Vence hoy","Overdue":"Vencida","Due %@":"Vence %@",
 "New invoice":"Nueva factura","Create from estimate":"Crear desde el presupuesto","Invoiced":"Facturado","Left to bill":"Por facturar","Open estimate":"Abrir presupuesto",
 "Invoice & estimate style":"Estilo de facturas y presupuestos","Link copied":"Enlace copiado","Texted to %@":"Enviada por mensaje a %@","Emailed to %@":"Enviada por correo a %@",
-"client":"cliente","%@ of %@ already invoiced":"%@ de %@ ya facturado","Remaining balance":"Saldo restante","Invoice editor":"Editor de facturas","Document style":"Estilo de documentos","Estimate editor":"Editor de presupuestos","Summary":"Resumen","Last 12 months":"Últimos 12 meses","Issued %@":"Emitida %@","1 day overdue":"Vencida hace 1 día","%@ days overdue":"Vencida hace %@ días","Nothing matches":"Nada coincide","Try a different status, period or search.":"Prueba otro estado, período o búsqueda.","Call":"Llamar","No projects yet":"Aún no hay proyectos","Calling %@":"Llamando a %@","Texting %@":"Escribiendo a %@","Emailing %@":"Escribiendo a %@","No email on file":"Sin correo registrado"});
+"client":"cliente","%@ of %@ already invoiced":"%@ de %@ ya facturado","Remaining balance":"Saldo restante","Invoice editor":"Editor de facturas","Document style":"Estilo de documentos","Estimate editor":"Editor de presupuestos","Summary":"Resumen","Last 12 months":"Últimos 12 meses","Issued %@":"Emitida %@","1 day overdue":"Vencida hace 1 día","%@ days overdue":"Vencida hace %@ días","Nothing matches":"Nada coincide","Try a different status, period or search.":"Prueba otro estado, período o búsqueda.","Call":"Llamar","No projects yet":"Aún no hay proyectos","Calling %@":"Llamando a %@","Texting %@":"Escribiendo a %@","Emailing %@":"Escribiendo a %@","No email on file":"Sin correo registrado","Clear search":"Borrar búsqueda","1 invoice overdue":"1 factura vencida","%@ invoices overdue":"%@ facturas vencidas"});
 """
 
 def between(s, start, end, body):
@@ -152,6 +201,7 @@ s = once(s, '''  else if(a==="close"){ S.overlay=null; }
   else if(a==="invSet"){ S.inv[el.dataset.k]=el.dataset.v; S.inv.menu=""; }
   else if(a==="invFocus"){ const q=document.getElementById("invq"); if(q){ q.closest(".scrollv").scrollTo({top:0}); q.focus(); } return; }
   else if(a==="invReset"){ S.inv={...S.inv,status:"",period:"",q:"",menu:""}; }
+  else if(a==="invClear"){ S.inv.q=""; render(); const q=document.getElementById("invq"); q&&q.focus(); return; }
   else if(a==="openClient"){ S.client=+el.dataset.i; }
   else if(a==="closeClient"){ S.client=null; }
   else if(a==="clientAct"){ clientAct(el.dataset.k); return; }
@@ -163,6 +213,10 @@ s = once(s, '''  else if(a==="close"){ S.overlay=null; }
   else if(a==="openEstimate"){ openEstimate(+el.dataset.id); return; }
   else if(a==="openStyle"){ openStyle(); return; }
   else return;''', 'a==="invStatus"')
+s = once(s, '''  else if(a==="invReset"){ S.inv={...S.inv,status:"",period:"",q:"",menu:""}; }''', '''  else if(a==="invReset"){ S.inv={...S.inv,status:"",period:"",q:"",menu:""}; }
+  else if(a==="invClear"){ S.inv.q=""; render(); const q=document.getElementById("invq"); q&&q.focus(); return; }''', 'a==="invClear"')
+# Scroll edge under the tab bar
+s = once(s, '<nav class="tabbar" aria-label="App tabs">', '<div class="tabedge"></div><nav class="tabbar" aria-label="App tabs">', 'class="tabedge"')
 # Search field keeps focus while typing
 s = once(s, '''  renderStrip();
   startPageAnimations();
