@@ -359,6 +359,12 @@ enum DockMotion {
     static let rise: CGFloat = 6
     static let itemSpacing: CGFloat = 4
     static let itemHeight: CGFloat = 54
+
+    /// The editor's page push: an iOS-like deceleration, or a short crossfade with Reduce Motion.
+    static func push(opening: Bool, reduceMotion: Bool) -> Animation {
+        if reduceMotion { return .easeInOut(duration: reduced) }
+        return .timingCurve(0.32, 0.72, 0, 1, duration: opening ? open : close)
+    }
 }
 
 /// One dock item's presence: blurred, lowered and slightly smaller while hidden. With Reduce Motion it only fades.

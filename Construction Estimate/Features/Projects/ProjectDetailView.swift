@@ -3444,15 +3444,11 @@ struct InvoicesTabContent: View {
                 }
             }
         }
-        .sheet(item: $editingInvoice) { invoice in
-            NavigationStack {
-                InvoiceDetailView(invoice: invoice) { saved in
-                    if store.invoices.contains(where: { $0.id == saved.id }) {
-                        store.update(saved)
-                    } else {
-                        store.add(saved)
-                    }
-                }
+        .dockedInvoiceEditor($editingInvoice) { saved in
+            if store.invoices.contains(where: { $0.id == saved.id }) {
+                store.update(saved)
+            } else {
+                store.add(saved)
             }
         }
         .task {

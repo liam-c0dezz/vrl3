@@ -226,12 +226,8 @@ struct InvoicesView: View {
             await store.refresh()
             if clientStore.clients.isEmpty { await clientStore.refresh() }
         }
-        .sheet(item: $editingInvoice) { invoice in
-            NavigationStack {
-                InvoiceDetailView(invoice: invoice) { savedInvoice in
-                    store.update(savedInvoice)
-                }
-            }
+        .dockedInvoiceEditor($editingInvoice) { savedInvoice in
+            store.update(savedInvoice)
         }
         .fullScreenCover(item: $createAction) { action in
             ProjectActionPickerView(action: action)

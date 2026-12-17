@@ -18,6 +18,12 @@ struct InvoiceDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State var invoice: Invoice
     var onSave: ((Invoice) -> Void)? = nil
+    /// Set when the editor is pushed over a tab (see `TabBarVisibility.openInvoiceEditor`): Back closes it, edits are
+    /// saved on the way out, and the dock capsule shows the editor's sections instead of a segment control.
+    var onClose: (() -> Void)? = nil
+    @Environment(TabBarVisibility.self) private var tabBarEnv: TabBarVisibility?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var actionsShown = false
 
     @State private var selectedView: String = "Invoice"
     @State private var showClientPicker = false
@@ -52,26 +58,46 @@ struct InvoiceDetailView: View {
 
     private let brandBlue = AppBrand.accent
 
+    private var docked: Bool { onClose != nil }
+
+    /// Leaves the editor. Pushed over a tab it saves the draft and hands the dock back; as a sheet it just dismisses.
+    private func close(saving: Bool) {
+        if let onClose {
+            if saving { onSave?(invoice) }
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Nav bar
             navBar
 
             // Content
-            ScrollView {
-                VStack(spacing: 20) {
-                    // Segment control (Invoice / Client view)
-                    segmentControl
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: 20) {
+                        // Segment control (Invoice / Client view); the dock's Preview replaces it when docked.
+                        if !docked {
+                            segmentControl
+                        }
 
-                    if selectedView == "Invoice" {
-                        invoiceContent
-                    } else {
-                        clientContent
+                        if selectedView == "Invoice" {
+                            invoiceContent
+                        } else {
+                            clientContent
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, docked ? 240 : 180)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 180)
+                .onChange(of: tabBarEnv?.editorSection) { _, section in
+                    guard docked, let section else { return }
+                    show(section, reader: reader)
+                }
             }
 
             Spacer()
@@ -173,7 +199,7 @@ struct InvoiceDetailView: View {
         .confirmationDialog(L("Invoice Options"), isPresented: $showingInvoiceOptions, titleVisibility: .visible) {
             HapticButton("Delete Invoice", role: .destructive) {
                 InvoiceStore.shared.delete(invoice.id)
-                dismiss()
+                close(saving: false)
             }
             HapticButton("Cancel", role: .cancel) {}
         } message: {
@@ -190,7 +216,7 @@ struct InvoiceDetailView: View {
                     invoice.status = "Sent"
                     onSave?(invoice)
                     showSendSheet = false
-                    dismiss()
+                    close(saving: false)
                 },
                 onInvoiceSent: { sent in
                     invoice.appearance = sent.appearance
@@ -258,14 +284,15 @@ struct InvoiceDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
 
             HStack {
-                HapticButton(action: { dismiss() }) {
-                    Image(systemName: "xmark")
+                HapticButton(action: { close(saving: true) }) {
+                    Image(systemName: docked ? "arrow.left" : "xmark")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(AppGray.ink)
                         .frame(width: 44, height: 44)
                         .glassEffect(.clear.tint(Color.white.opacity(0.72)), in: Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L(docked ? "Back" : "Close"))
 
                 Spacer()
 
@@ -324,6 +351,7 @@ struct InvoiceDetailView: View {
             invoiceSection(title: L("Company name")) {
                 companyNameCard
             }
+            .id(InvoiceEditorSection.details)
 
             invoiceSection(title: L("Client")) {
                 if let client = selectedClient {
@@ -341,16 +369,19 @@ struct InvoiceDetailView: View {
 
             // Line items
             lineItemsSection
+                .id(InvoiceEditorSection.items)
 
             // Totals
             totalsCard
 
             paymentMethodsSection
+                .id(InvoiceEditorSection.payment)
 
             // Logo, colors and layout for this invoice's PDF
             DocumentStyleRow(theme: OutgoingDocument.invoice(invoice).resolvedTheme) {
                 showingStylePicker = true
             }
+            .id(InvoiceEditorSection.style)
 
             // Attachments
             attachmentsSection
@@ -1048,11 +1079,56 @@ struct InvoiceDetailView: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.bottom, docked ? 72 : 8)
             .disabled(deletingLineItems && selectedLineItemIDs.isEmpty)
             .opacity(deletingLineItems && selectedLineItemIDs.isEmpty ? 0.45 : 1)
         }
-        .background(Color.white)
+        .background {
+            // Docked, the action sits on frosted glass just above the dock capsule instead of a white footer.
+            if docked {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                Color.white
+            }
+        }
+        // Docked, the action rises in just after the dock's icons have arrived.
+        .offset(y: docked && !actionsShown && !reduceMotion ? 12 : 0)
+        .opacity(docked && !actionsShown ? 0 : 1)
+        .onAppear {
+            guard docked else { return }
+            withAnimation(reduceMotion ? .easeInOut(duration: DockMotion.reduced) : .smooth(duration: 0.3).delay(0.24)) {
+                actionsShown = true
+            }
+        }
+    }
+
+    /// Follows the dock: Details–Style scroll to their part of the form; Preview shows the client's view.
+    private func show(_ section: InvoiceEditorSection, reader: ScrollViewProxy) {
+        if section == .preview {
+            if selectedClient == nil {
+                clientRequiredMessage = true
+                tabBarEnv?.editorSection = .details
+            } else {
+                selectedView = "Client view"
+            }
+            return
+        }
+        let wasPreview = selectedView != "Invoice"
+        selectedView = "Invoice"
+        let scroll = {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.4)) {
+                reader.scrollTo(section, anchor: .top)
+            }
+        }
+        if wasPreview {
+            // Let the form lay out again before scrolling into it.
+            DispatchQueue.main.async(execute: scroll)
+        } else {
+            scroll()
+        }
     }
 
     private func beginRenderCreation() {

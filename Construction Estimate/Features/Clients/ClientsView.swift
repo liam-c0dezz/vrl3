@@ -119,12 +119,8 @@ struct ClientDetailView: View {
                 .presentationDetents([.large])
             }
         }
-        .sheet(item: $editingInvoice) { invoice in
-            NavigationStack {
-                InvoiceDetailView(invoice: invoice) { saved in
-                    invoiceStore.update(saved)
-                }
-            }
+        .dockedInvoiceEditor($editingInvoice) { saved in
+            invoiceStore.update(saved)
         }
         .fullScreenCover(isPresented: $showProjectPicker) {
             ProjectActionPickerView(action: .invoice, clientId: clientId)
