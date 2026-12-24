@@ -64,7 +64,7 @@ export function createSurfaces(THREE) {
             sfG = sfF3(vSfW * 0.42);
             float broad = sfN(vSfW * 0.035);
             float k = uGfxA.x * (1.0 - sfRock);
-            diffuseColor.rgb *= mix(1.0, mix(0.84, 1.1, sfG) * mix(0.9, 1.07, broad), k);
+            diffuseColor.rgb *= mix(1.0, mix(0.9, 1.06, sfG) * mix(0.9, 1.07, broad), k);
             // rock: strata bands and darker crevices
             float strata = sfN(vec3(vSfW.x * 0.08, vSfW.y * 1.4, vSfW.z * 0.08));
             diffuseColor.rgb *= mix(1.0, mix(0.72, 1.12, strata) * mix(0.8, 1.05, sfG), sfRock);
@@ -74,9 +74,9 @@ export function createSurfaces(THREE) {
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           if (uGfxA.x > 0.5 || sfRock > 0.01) {
             float hRock = sfF3(vSfW * 1.6) + sfN(vSfW * 0.3) * 1.5;
-            float hGrit = sfN(vSfW * 3.2);
+            float hGrit = sfN(vSfW * 1.3) * 0.6 + sfN(vSfW * 2.9 + 5.0) * 0.4;
             float far = 1.0 - smoothstep(40.0, 120.0, length(vViewPosition)); // no shimmer in the distance
-            normal = sfBump(-vViewPosition, normal, hRock * sfRock + hGrit * 0.25 * uGfxA.x * (1.0 - sfRock), 1.4 * far);
+            normal = sfBump(-vViewPosition, normal, hRock * sfRock * 1.4 + hGrit * 0.05 * uGfxA.x * (1.0 - sfRock), far);
           }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           if (uGfxB.y > 0.5) {
@@ -184,10 +184,10 @@ export function patchSoftShadows(THREE) {
 	float sfPCSS( sampler2D sm, vec2 size, float radius, vec4 sc ) {
 		float a = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 		mat2 R = mat2( cos( a ), sin( a ), - sin( a ), cos( a ) );
-		float search = radius * 0.0012, bs = 0.0, bn = 0.0;
-		for ( int i = 0; i < 8; i ++ ) { float d = unpackRGBAToDepth( texture2D( sm, sc.xy + R * sfPD[ i * 2 ] * search ) ); if ( d < sc.z ) { bs += d; bn += 1.0; } }
+		float search = radius * 0.0006, bs = 0.0, bn = 0.0;
+		for ( int i = 0; i < 8; i ++ ) { float d = unpackRGBAToDepth( texture2D( sm, sc.xy + R * sfPD[ i * 2 ] * search * 0.5 ) ); if ( d < sc.z ) { bs += d; bn += 1.0; } }
 		if ( bn < 0.5 ) return 1.0;
-		float pen = clamp( ( sc.z - bs / bn ) * radius * 0.06, 1.5 / size.x, search );
+		float pen = clamp( ( sc.z - bs / bn ) * radius * 0.018, 1.2 / size.x, search );
 		float s = 0.0;
 		for ( int i = 0; i < 16; i ++ ) s += texture2DCompare( sm, sc.xy + R * sfPD[ i ] * pen, sc.z );
 		return s / 16.0;
