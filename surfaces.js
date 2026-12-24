@@ -201,3 +201,60 @@ export function patchSoftShadows(THREE) {
   C[key] = C[key].replace(/(texture2DCompare\( shadowMap, shadowCoord\.xy \+ vec2\( dx1, dy1 \), shadowCoord\.z \)\s*\) \* \( 1\.0 \/ 17\.0 \);)/, '$1 }');
   return C[key].includes('* ( 1.0 / 17.0 ); }');
 }
+
+// ---- step 4: planar reflection on the water ------------------------------------------------------------
+// A mirrored camera (three's Reflector maths: reflected eye and target, oblique near plane so nothing under the
+// water draws) renders the scene into a half-resolution target, every other frame, only while open water is in
+// view. The water shader samples it with ripple distortion and a Schlick Fresnel weight.
+export function createMirror(THREE, waterY, scale = 0.5) {
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
+  const cam = new THREE.PerspectiveCamera(), M = new THREE.Matrix4(), N = new THREE.Vector3(0, 1, 0);
+  const P0 = new THREE.Vector3(0, waterY, 0), eye = new THREE.Vector3(), view = new THREE.Vector3(), look = new THREE.Vector3(), tgt = new THREE.Vector3();
+  const rot = new THREE.Matrix4(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4();
+  const U = { tMir: { value: rt.texture }, uMirM: { value: M }, uMirOn: { value: 0 } };
+  function patch(mat) {
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uMirM; varying vec4 vMir;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvMir = uMirM * (modelMatrix * vec4(transformed, 1.0));');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tMir; uniform float uMirOn; varying vec4 vMir;')
+        .replace('#include <opaque_fragment>', `if (uMirOn > 0.5) {
+            vec2 muv = vMir.xy / vMir.w + normal.xy * 0.035;
+            vec3 refl = min(texture2D(tMir, muv).rgb, vec3(12.0));
+            float cs = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+            float fr = 0.04 + 0.96 * pow(1.0 - cs, 5.0);
+            outgoingLight = mix(outgoingLight, refl, clamp(fr * 1.1 + 0.08, 0.0, 0.92));
+          }
+          #include <opaque_fragment>`);
+    };
+    mat.customProgramCacheKey = () => 'mirror';
+    return mat;
+  }
+  function resize(w, h) { rt.setSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))); }
+  // returns false when the camera is under the water
+  function render(renderer, scene, camera) {
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    view.subVectors(P0.set(eye.x, waterY, eye.z), eye);
+    if (view.dot(N) > 0) return false;
+    view.reflect(N).negate().add(P0);
+    rot.extractRotation(camera.matrixWorld);
+    look.set(0, 0, -1).applyMatrix4(rot).add(eye);
+    tgt.subVectors(P0, look).reflect(N).negate().add(P0);
+    cam.position.copy(view); cam.up.set(0, 1, 0).applyMatrix4(rot).reflect(N); cam.lookAt(tgt);
+    cam.far = camera.far; cam.near = camera.near; cam.updateMatrixWorld(); cam.projectionMatrix.copy(camera.projectionMatrix);
+    M.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+    plane.setFromNormalAndCoplanarPoint(N, P0).applyMatrix4(cam.matrixWorldInverse);
+    clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+    const e = cam.projectionMatrix.elements;
+    q.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+    clip.multiplyScalar(2 / clip.dot(q));
+    e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1 - 0.003; e[14] = clip.w;
+    const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(rt); renderer.render(scene, cam);
+    renderer.shadowMap.autoUpdate = sh;
+    return true;
+  }
+  return { U, patch, resize, render, rt, cam };
+}
