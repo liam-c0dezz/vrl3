@@ -9,7 +9,7 @@ import * as TC from './traffic-cars.js';
 import * as CT from './city-textures.js';
 import * as POST from './post.js';
 import * as FX from './features.js';
-import { createSurfaces } from './surfaces.js';
+import { createSurfaces, patchSoftShadows } from './surfaces.js';
 POST.patchAtmosphere(THREE); // before any material compiles: height fog, sun inscatter, aerial perspective
 
 // ---------------------------------------------------------------------------
@@ -49,7 +49,9 @@ const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.toneMapping = THREE.NoToneMapping; // tone mapping happens in the composite pass
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// step 2: desktop gets contact-hardening soft shadows (PCSS, surfaces.js) on the PCF path; mobile keeps PCFSoft
+const PCSS = !MOBILE && patchSoftShadows(THREE);
+renderer.shadowMap.type = PCSS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 let prScale = 1;
 
 const scene = new THREE.Scene();
@@ -139,6 +141,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(QUALITY.shadow, QUALITY.shadow);
 Object.assign(sun.shadow.camera, { left: -65, right: 65, top: 65, bottom: -65, near: 1, far: 800 });
+if (PCSS) sun.shadow.radius = 3;
 sun.shadow.bias = -0.0002; sun.shadow.normalBias = MOBILE ? 0.3 : 0.12;
 scene.add(sun, sun.target);
 const shC = new THREE.Vector3(), shL = new THREE.Vector3(), shU = new THREE.Vector3(), shRt = new THREE.Vector3(), shUp = new THREE.Vector3();
@@ -625,9 +628,12 @@ const MATS = {
 const SURF = createSurfaces(THREE);
 SURF.ground(MATS.terrain); SURF.chrome(MATS.chrome);
 MATS.rust = SURF.rust(std({ vertexColors: true, roughness: 0.8, metalness: 0.4 }));
+// step 3 light: awning cloth lit through from behind; a Fresnel rim on facades (car paint gets one below)
+MATS.fabric = SURF.fabric(std({ vertexColors: true, roughness: 0.88 }));
 POST.wetRoad(MATS.road, seasonU, 'road'); POST.wetRoad(MATS.road2, seasonU, 'road'); POST.wetRoad(MATS.paint, seasonU, 'paint'); POST.wetRoad(MATS.sidewalk, seasonU, 'walk');
 const NO_SHADOW = new Set(['neon', 'sign', 'paint', 'road', 'road2', 'sidewalk', 'rail', 'pool', 'streetsign', 'billboard']);
 const FACADES = [MATS.facade_deco, MATS.facade_condo, MATS.facade_tower, MATS.facade_house, MATS.facade_brick];
+for (const m of FACADES) SURF.rim(m, 0.6);
 if (CT.patchFacadeMaterial && !MOBILE) for (const m of FACADES) { try { CT.patchFacadeMaterial(THREE, m, seasonU); } catch (e) { console.warn('patchFacadeMaterial failed', e); } }
 
 // ---------------------------------------------------------------------------
@@ -768,7 +774,7 @@ const VM = {
   plate: std({ color: 0xf2f2ea, roughness: 0.6 }),
   white: std({ color: 0xf6f2ea, roughness: 0.5 }),
 };
-SURF.chrome(VM.chrome);
+SURF.chrome(VM.chrome); SURF.rim(VM.paint, 1.2);
 const carsLib = createCars(THREE, VM);
 // The player's car: chosen in the garage, remembered between visits. Starts on a procedural car and
 // swaps to the detailed model as soon as it has loaded.
@@ -3249,6 +3255,7 @@ const GFX_NAMES = () => [...Object.keys(SURF.FLAGS), ...Object.keys(GFX_EXTRA)];
 GFX_EXTRA.ao = (on) => { compU.aoOn.value = on && AO ? 1 : 0; };
 GFX_EXTRA.bloom = (on) => { compU.bloom.value = on ? 0.45 : 0; };
 GFX_EXTRA.shadows = (on) => { sun.castShadow = on; };
+GFX_EXTRA.softShadows = (on) => { sun.shadow.radius = on && PCSS ? 3 : 1; };
 // Loading screen: rotating tips while the world builds, then three postcards shot in the real world.
 const TIPS = ['Press K to start a police chase.', 'V opens the garage: ten cars to choose from.', 'R puts you back on the road.', 'Shift+Z lets the seasons cycle on their own.',
   'F opens photo mode.', 'Space is the handbrake. Slide it.', 'Side streets are open: turn off the main road and explore.', 'T changes the time of day.',

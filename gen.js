@@ -323,8 +323,9 @@ export function createGen(THREE, seed, region) {
       const strips = striped ? Math.max(2, Math.round(gw / 0.6)) : 1;
       for (let i = 0; i < strips; i++) {
         const za = zc - gw / 2 + (i * gw) / strips, zb = za + gw / strips, c2 = striped && i % 2 ? WHITE : ac;
-        quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
-        quad(G, 'trim', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.3, zb), P(f * ax1, ay1 - 0.3, za), [f * cs, 0, -f * sn], null, c2);
+        quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
+        quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [-f * cs * 0.4, -0.9, f * sn * 0.4], null, mul3(c2, 0.55)); // underside
+        quad(G, 'fabric', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.3, zb), P(f * ax1, ay1 - 0.3, za), [f * cs, 0, -f * sn], null, c2);
       }
     };
     G.foot.push(x, z, rot, (kind === 'tower' ? d + 5 : d) / 2 + 0.2, (kind === 'tower' ? w + 5 : w) / 2 + 0.2);

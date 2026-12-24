@@ -73,14 +73,16 @@ export function createAO(THREE, fsMat) {
       float rUV = min(radius / (z * 2.0 * tanXY.y), 0.12);
       float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       float occ = 0.0;
-      for (int i = 0; i < 8; i++) {
-        float a = ang + float(i) * 2.3999632, r = sqrt((float(i) + 0.5) / 8.0);
+      // 8 samples over the full radius (corners, under cars) + 4 in a tight ring for contact gaps
+      // (kerb joints, window reveals, where a wall meets the pavement)
+      for (int i = 0; i < 12; i++) {
+        float a = ang + float(i) * 2.3999632, r = i < 8 ? sqrt((float(i) + 0.5) / 8.0) : 0.12 + 0.05 * float(i - 8);
         vec2 o = vec2(cos(a), sin(a)) * r * rUV * vec2(res.y / res.x, 1.0);
         vec3 v = vpos(vUv + o) - P;
         float vv = dot(v, v);
         occ += max(0.0, dot(v, N) - 0.002 * z) / (vv + 0.04) * (1.0 - smoothstep(radius * radius, radius * radius * 4.0, vv));
       }
-      float ao = clamp(1.0 - occ * radius * 0.16, 0.0, 1.0);
+      float ao = clamp(1.0 - occ * radius * 0.13, 0.0, 1.0);
       gl_FragColor = vec4(pow(ao, power), z, 0.0, 1.0);
     }`);
   const BU = { tSrc: { value: null }, dir: { value: new THREE.Vector2() } };

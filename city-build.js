@@ -132,9 +132,9 @@ export function makeCityBuild(ctx) {
     const strips = striped ? Math.max(2, Math.round(gw / 0.6)) : 1;
     for (let i = 0; i < strips; i++) {
       const za = zc - gw / 2 + (i * gw) / strips, zb = za + gw / strips, c2 = striped && i % 2 ? WHITE : ac;
-      quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
-      quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [-f * cs * 0.4, -0.9, f * sn * 0.4], null, mul3(c2, 0.55));
-      quad(G, 'trim', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.32, zb), P(f * ax1, ay1 - 0.32, za), [f * cs, 0, -f * sn], null, c2);
+      quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
+      quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [-f * cs * 0.4, -0.9, f * sn * 0.4], null, mul3(c2, 0.55));
+      quad(G, 'fabric', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.32, zb), P(f * ax1, ay1 - 0.32, za), [f * cs, 0, -f * sn], null, c2);
     }
   }
   // a sidewalk shed (NY scaffolding): posts at the kerb side, a plywood deck at 3.2 m; never past 2.3 m from the facade

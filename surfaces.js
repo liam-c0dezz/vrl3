@@ -24,7 +24,10 @@ export function createSurfaces(THREE) {
     vec3 sfBump(vec3 pos, vec3 n, float h, float k){
       vec3 sx = dFdx(pos), sy = dFdy(pos), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1);
       vec3 g = sign(det) * (dFdx(h) * k * r1 + dFdy(h) * k * r2); return normalize(abs(det) * n - g); }
-    vec3 sfWN(){ return normalize(cross(dFdx(vSfW), dFdy(vSfW))); }`;
+    vec3 sfWN(){ return normalize(cross(dFdx(vSfW), dFdy(vSfW))); }
+    float sfCaustic(vec2 p, float t){ // two drifting, sharpened noise layers: bright wavy lines
+      float a = sfN(vec3(p * 0.9, t * 0.35)), b = sfN(vec3(p * 1.3 + 4.0, t * 0.27 + 2.0));
+      float l = 1.0 - abs(a - b) * 2.4; return pow(clamp(l, 0.0, 1.0), 6.0); }`;
   const VERT = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSfW;')
@@ -37,10 +40,6 @@ export function createSurfaces(THREE) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + NOISE);
     Object.assign(sh.uniforms, U);
   };
-  const CAUSTIC = `
-    float sfCaustic(vec2 p, float t){ // two drifting, sharpened noise layers: bright wavy lines
-      float a = sfN(vec3(p * 0.9, t * 0.35)), b = sfN(vec3(p * 1.3 + 4.0, t * 0.27 + 2.0));
-      float l = 1.0 - abs(a - b) * 2.4; return pow(clamp(l, 0.0, 1.0), 6.0); }`;
 
   // chain a patch onto whatever onBeforeCompile the material already has (seasons, wet roads, facades);
   // the shared vertex/noise preamble goes in once per material
@@ -58,7 +57,7 @@ export function createSurfaces(THREE) {
   function ground(mat) {
     return chain(mat, 'ground', (sh) => {
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + CAUSTIC + '\nfloat sfRock = 0.0, sfG = 0.5;')
+        .replace('#include <common>', '#include <common>\nfloat sfRock = 0.0, sfG = 0.5;')
         .replace('#include <color_fragment>', `#include <color_fragment>
           if (uGfxA.x > 0.5 || uGfxA.y > 0.5) {
             vec3 wn = sfWN(); sfRock = smoothstep(0.86, 0.66, abs(wn.y)) * uGfxA.y;
@@ -151,7 +150,6 @@ export function createSurfaces(THREE) {
   function pool(mat) {
     return chain(mat, 'pool', (sh) => {
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + CAUSTIC)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           if (uGfxB.y > 0.5) totalEmissiveRadiance += uSunC * sfCaustic(vSfW.xz * 1.8, uSfTime * 1.3) * 0.55;`);
     });
@@ -169,4 +167,37 @@ export function createSurfaces(THREE) {
   const FLAGS = { ground: [U.uGfxA, 'x'], rock: [U.uGfxA, 'y'], rustChrome: [U.uGfxA, 'z'], fabric: [U.uGfxA, 'w'], rim: [U.uGfxB, 'x'], caustics: [U.uGfxB, 'y'] };
   function set(name, on) { const f = FLAGS[name]; if (f) f[0].value[f[1]] = on ? 1 : 0; return !!f; }
   return { U, ground, chrome, rust, fabric, rim, pool, update, set, FLAGS };
+}
+
+// ---- step 2: soft directional shadows (PCSS) ---------------------------------------------------------
+// Percentage-closer soft shadows on the PCF path: an 8-tap blocker search estimates how far the shadow
+// caster is above the receiver, then a 16-tap rotated Poisson filter widens the penumbra with that distance
+// (sharp where a tyre meets the road, soft at the end of a palm's shadow). Enabled when shadow.radius > 1.5,
+// so setting radius to 1 falls back to three's stock 17-tap PCF at run time. Desktop only (mobile keeps PCFSoft).
+export function patchSoftShadows(THREE) {
+  const C = THREE.ShaderChunk, key = 'shadowmap_pars_fragment';
+  if (C[key].includes('sfPCSS')) return true;
+  const fn = `
+	const vec2 sfPD[16] = vec2[16]( vec2(-0.942, -0.399), vec2(0.946, -0.769), vec2(-0.094, -0.929), vec2(0.345, 0.294),
+		vec2(-0.916, 0.458), vec2(-0.815, -0.879), vec2(-0.383, 0.277), vec2(0.975, 0.756), vec2(0.443, -0.975), vec2(0.537, -0.474),
+		vec2(-0.265, -0.419), vec2(0.792, 0.191), vec2(-0.242, 0.997), vec2(-0.814, 0.914), vec2(0.200, 0.786), vec2(0.144, -0.141) );
+	float sfPCSS( sampler2D sm, vec2 size, float radius, vec4 sc ) {
+		float a = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+		mat2 R = mat2( cos( a ), sin( a ), - sin( a ), cos( a ) );
+		float search = radius * 0.0012, bs = 0.0, bn = 0.0;
+		for ( int i = 0; i < 8; i ++ ) { float d = unpackRGBAToDepth( texture2D( sm, sc.xy + R * sfPD[ i * 2 ] * search ) ); if ( d < sc.z ) { bs += d; bn += 1.0; } }
+		if ( bn < 0.5 ) return 1.0;
+		float pen = clamp( ( sc.z - bs / bn ) * radius * 0.06, 1.5 / size.x, search );
+		float s = 0.0;
+		for ( int i = 0; i < 16; i ++ ) s += texture2DCompare( sm, sc.xy + R * sfPD[ i ] * pen, sc.z );
+		return s / 16.0;
+	}
+	float getShadow(`;
+  const re = /if \( frustumTest \) \{\s*#if defined\( SHADOWMAP_TYPE_PCF \)/;
+  if (!re.test(C[key]) || !C[key].includes('float getShadow(')) return false; // three changed: keep stock shadows
+  C[key] = C[key].replace('float getShadow(', fn).replace(re,
+    'if ( frustumTest ) {\n\t\t#if defined( SHADOWMAP_TYPE_PCF )\n\t\tif ( shadowRadius > 1.5 ) shadow = sfPCSS( shadowMap, shadowMapSize, shadowRadius, shadowCoord ); else {');
+  // close the else after the PCF block
+  C[key] = C[key].replace(/(texture2DCompare\( shadowMap, shadowCoord\.xy \+ vec2\( dx1, dy1 \), shadowCoord\.z \)\s*\) \* \( 1\.0 \/ 17\.0 \);)/, '$1 }');
+  return C[key].includes('* ( 1.0 / 17.0 ); }');
 }
