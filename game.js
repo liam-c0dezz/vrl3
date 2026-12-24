@@ -9,6 +9,7 @@ import * as TC from './traffic-cars.js';
 import * as CT from './city-textures.js';
 import * as POST from './post.js';
 import * as FX from './features.js';
+import { createSurfaces } from './surfaces.js';
 POST.patchAtmosphere(THREE); // before any material compiles: height fog, sun inscatter, aerial perspective
 
 // ---------------------------------------------------------------------------
@@ -620,6 +621,10 @@ const MATS = {
   chrome: std({ vertexColors: true, metalness: 1, roughness: 0.07 }), // polished steel: the Bean, the Disney Hall sails, the Chrysler crown
   metal: std({ vertexColors: true, metalness: 0.75, roughness: 0.38 }),
 };
+// step 1 surfaces (surfaces.js): ground noise + rock normals on the terrain, chrome smudge vs rust roughness maps
+const SF = createSurfaces(THREE);
+SF.ground(MATS.terrain); SF.chrome(MATS.chrome);
+MATS.rust = SF.rust(std({ vertexColors: true, roughness: 0.8, metalness: 0.4 }));
 POST.wetRoad(MATS.road, seasonU, 'road'); POST.wetRoad(MATS.road2, seasonU, 'road'); POST.wetRoad(MATS.paint, seasonU, 'paint'); POST.wetRoad(MATS.sidewalk, seasonU, 'walk');
 const NO_SHADOW = new Set(['neon', 'sign', 'paint', 'road', 'road2', 'sidewalk', 'rail', 'pool', 'streetsign', 'billboard']);
 const FACADES = [MATS.facade_deco, MATS.facade_condo, MATS.facade_tower, MATS.facade_house, MATS.facade_brick];
@@ -763,6 +768,7 @@ const VM = {
   plate: std({ color: 0xf2f2ea, roughness: 0.6 }),
   white: std({ color: 0xf6f2ea, roughness: 0.5 }),
 };
+SF.chrome(VM.chrome);
 const carsLib = createCars(THREE, VM);
 // The player's car: chosen in the garage, remembered between visits. Starts on a procedural car and
 // swaps to the detailed model as soon as it has loaded.
@@ -3225,6 +3231,7 @@ const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt
   } });
 const _fxSt = { x: 0, z: 0, y: 0, h: 0, simT: 0, started: false };
 function renderFrame() {
+  SF.update(simT, camera, sun, hemi.color, sun.color, night);
   compU.time.value = simT % 1000; compU.near.value = camera.near; compU.far.value = camera.far;
   renderer.setRenderTarget(rtHDR);
   renderer.render(scene, camera);
@@ -3235,6 +3242,13 @@ function renderFrame() {
   compU.tBloom.value = renderBloom().texture;
   pass(compMat, null);
 }
+// per-effect switches for cost measurement (surfaces.js flags, plus the screen passes)
+const GFX_EXTRA = {};
+function GFX_SET(name, on) { if (SF.set(name, on)) return true; const f = GFX_EXTRA[name]; if (f) { f(on); return true; } return false; }
+const GFX_NAMES = () => [...Object.keys(SF.FLAGS), ...Object.keys(GFX_EXTRA)];
+GFX_EXTRA.ao = (on) => { compU.aoOn.value = on && AO ? 1 : 0; };
+GFX_EXTRA.bloom = (on) => { compU.bloom.value = on ? 0.45 : 0; };
+GFX_EXTRA.shadows = (on) => { sun.castShadow = on; };
 // Loading screen: rotating tips while the world builds, then three postcards shot in the real world.
 const TIPS = ['Press K to start a police chase.', 'V opens the garage: ten cars to choose from.', 'R puts you back on the road.', 'Shift+Z lets the seasons cycle on their own.',
   'F opens photo mode.', 'Space is the handbrake. Slide it.', 'Side streets are open: turn off the main road and explore.', 'T changes the time of day.',
@@ -3339,6 +3353,11 @@ requestAnimationFrame(frame);
 
 // Hooks for the automated tests (tests/smoke.cjs)
 window.__game = {
+  gfx: (name, on) => GFX_SET(name, on), gfxList: () => GFX_NAMES(),
+  bench: (n = 6) => { // render n frames back to back, GPU-synced: ms per frame (camera and world frozen)
+    const gl = renderer.getContext(), px = new Uint8Array(4); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now(); for (let i = 0; i < n; i++) { renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return (performance.now() - t0) / n;
+  },
   setBigMap, bigMap, mapZoom: (s, ax, ay, instant) => mapZoom(s, ax, ay, instant), mapPan: (dx, dz) => { bigMap.cx += dx; bigMap.cz += dz; clampView(); bigMap.dirty = true; }, mapView, mapFit: () => mapFit(),
   footHot: () => { let best = null, n = 0; for (const [k, f] of footCache) if (f.length > n) { n = f.length; best = { x: f[0], z: f[1], n: f.length / 5 }; } return best; }, // a cached chunk with the most buildings
   mapStats: () => ({ tiles: tiles.size, queue: bakeQueue.size, lastMs: mapStat.lastMs, bakeMs: mapStat.bakeMs, miniMs: mapStat.miniMs, scale: bigMap.scale, target: bigMap.target, labels: { ...mapStat.labels }, feet: footCache.size, bldg: [...tiles.values()].reduce((a, t) => a + (t.z <= 1 ? t.nb : 0), 0) }),

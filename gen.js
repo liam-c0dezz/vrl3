@@ -1885,11 +1885,11 @@ export function createGen(THREE, seed, region) {
       const RUST = col('#5a4a3e'), RAIL = col('#3a3a3a'), yD = 7.2;
       for (let lt = -84; lt <= 84; lt += 12) {
         const a = RP(sb - 3.2, lt), b = RP(sb + 3.2, lt), e = RP(sb - 3.2, lt + 12), f = RP(sb + 3.2, lt + 12);
-        if (Math.abs(lt) > ROAD_EDGE + 1 || lt === -84) for (const q of [a, b]) box(G, 'trim', q.x, q.y, q.z, q.h, 0, -1, 0, 0.5, yD + 1, 0.5, RUST, null, { ao: false });
+        if (Math.abs(lt) > ROAD_EDGE + 1 || lt === -84) for (const q of [a, b]) box(G, 'rust', q.x, q.y, q.z, q.h, 0, -1, 0, 0.5, yD + 1, 0.5, RUST, null, { ao: false });
         if (lt < 84) {
           for (const [p1, p2] of [[a, e], [b, f]]) {
             const mx = (p1.x + p2.x) / 2, mz = (p1.z + p2.z) / 2, len = Math.hypot(p2.x - p1.x, p2.z - p1.z), h = Math.atan2(p2.x - p1.x, p2.z - p1.z);
-            box(G, 'trim', mx, p1.y + yD, mz, h, 0, 0, 0, 0.5, 1.3, len + 0.05, RUST, null, { ao: false }); // girders
+            box(G, 'rust', mx, p1.y + yD, mz, h, 0, 0, 0, 0.5, 1.3, len + 0.05, RUST, null, { ao: false }); // girders (rust material: pitted oxide, surfaces.js)
           }
           const c = RP(sb, lt + 6), h2 = Math.atan2(e.x - a.x, e.z - a.z);
           box(G, 'trim', c.x, c.y + yD + 1.3, c.z, h2, 0, 0, 0, 7.0, 0.3, 12.05, col('#4a4440'), null, { ao: false }); // deck
