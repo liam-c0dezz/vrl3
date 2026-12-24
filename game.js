@@ -9,6 +9,7 @@ import * as TC from './traffic-cars.js';
 import * as CT from './city-textures.js';
 import * as POST from './post.js';
 import * as FX from './features.js';
+import { createSurfaces, patchSoftShadows, createMirror } from './surfaces.js';
 POST.patchAtmosphere(THREE); // before any material compiles: height fog, sun inscatter, aerial perspective
 
 // ---------------------------------------------------------------------------
@@ -48,7 +49,9 @@ const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.toneMapping = THREE.NoToneMapping; // tone mapping happens in the composite pass
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// step 2: desktop gets contact-hardening soft shadows (PCSS, surfaces.js) on the PCF path; mobile keeps PCFSoft
+const PCSS = !MOBILE && patchSoftShadows(THREE);
+renderer.shadowMap.type = PCSS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 let prScale = 1;
 
 const scene = new THREE.Scene();
@@ -117,6 +120,7 @@ function renderBloom() {
   }
   return src;
 }
+let MIRROR = null; // step 4 planar water reflection (desktop), created with the water below
 function resize() {
   const pr = QUALITY.pr * prScale;
   renderer.setPixelRatio(pr);
@@ -127,6 +131,7 @@ function resize() {
   for (let i = 0; i < bloomUp.length; i++) bloomUp[i].setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1)));
   compU.res.value.set(w, h); compU.pr.value = pr;
   if (AO) AO.resize(w, h);
+  if (MIRROR) MIRROR.resize(w, h);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 resize();
@@ -138,6 +143,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(QUALITY.shadow, QUALITY.shadow);
 Object.assign(sun.shadow.camera, { left: -65, right: 65, top: 65, bottom: -65, near: 1, far: 800 });
+if (PCSS) sun.shadow.radius = 3;
 sun.shadow.bias = -0.0002; sun.shadow.normalBias = MOBILE ? 0.3 : 0.12;
 scene.add(sun, sun.target);
 const shC = new THREE.Vector3(), shL = new THREE.Vector3(), shU = new THREE.Vector3(), shRt = new THREE.Vector3(), shUp = new THREE.Vector3();
@@ -306,6 +312,19 @@ const waterMat = new THREE.MeshStandardMaterial({ color: 0x1f4f66, roughness: 0.
 const water = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), waterMat);
 water.rotation.x = -Math.PI / 2; water.position.y = WATER; water.receiveShadow = true;
 scene.add(water);
+if (!MOBILE) { MIRROR = createMirror(THREE, WATER, 0.5); MIRROR.patch(waterMat); resize(); }
+// open water in view? sampled every 20 frames: terrain under the water line ahead of the camera
+const mirrorSt = { on: false, n: 0, frame: 0 };
+function waterInView() {
+  const fx = -Math.sin(camYawForWater()), fz = -Math.cos(camYawForWater());
+  for (const d of [60, 180, 450, 1100]) for (const a of [-0.5, 0, 0.5]) {
+    const ca = Math.cos(a), sa = Math.sin(a), x = camera.position.x + (fx * ca - fz * sa) * d, z = camera.position.z + (fz * ca + fx * sa) * d;
+    if (world.heightAt(x, z) < WATER - 0.3) return true;
+  }
+  return false;
+}
+const _wd = new THREE.Vector3();
+function camYawForWater() { camera.getWorldDirection(_wd); return Math.atan2(-_wd.x, -_wd.z); }
 
 // Rain streaks drawn around the camera in the vertex shader
 const rainU = { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uRain: { value: 0 }, uWindX: { value: 2 } };
@@ -620,9 +639,16 @@ const MATS = {
   chrome: std({ vertexColors: true, metalness: 1, roughness: 0.07 }), // polished steel: the Bean, the Disney Hall sails, the Chrysler crown
   metal: std({ vertexColors: true, metalness: 0.75, roughness: 0.38 }),
 };
+// step 1 surfaces (surfaces.js): ground noise + rock normals on the terrain, chrome smudge vs rust roughness maps
+const SURF = createSurfaces(THREE);
+SURF.ground(MATS.terrain); SURF.chrome(MATS.chrome);
+MATS.rust = SURF.rust(std({ vertexColors: true, roughness: 0.8, metalness: 0.4 }));
+// step 3 light: awning cloth lit through from behind; a Fresnel rim on facades (car paint gets one below)
+MATS.fabric = SURF.fabric(std({ vertexColors: true, roughness: 0.88 }));
 POST.wetRoad(MATS.road, seasonU, 'road'); POST.wetRoad(MATS.road2, seasonU, 'road'); POST.wetRoad(MATS.paint, seasonU, 'paint'); POST.wetRoad(MATS.sidewalk, seasonU, 'walk');
 const NO_SHADOW = new Set(['neon', 'sign', 'paint', 'road', 'road2', 'sidewalk', 'rail', 'pool', 'streetsign', 'billboard']);
 const FACADES = [MATS.facade_deco, MATS.facade_condo, MATS.facade_tower, MATS.facade_house, MATS.facade_brick];
+for (const m of FACADES) SURF.rim(m, 0.6);
 if (CT.patchFacadeMaterial && !MOBILE) for (const m of FACADES) { try { CT.patchFacadeMaterial(THREE, m, seasonU); } catch (e) { console.warn('patchFacadeMaterial failed', e); } }
 
 // ---------------------------------------------------------------------------
@@ -763,6 +789,7 @@ const VM = {
   plate: std({ color: 0xf2f2ea, roughness: 0.6 }),
   white: std({ color: 0xf6f2ea, roughness: 0.5 }),
 };
+SURF.chrome(VM.chrome); SURF.rim(VM.paint, 1.2);
 const carsLib = createCars(THREE, VM);
 // The player's car: chosen in the garage, remembered between visits. Starts on a procedural car and
 // swaps to the detailed model as soon as it has loaded.
@@ -778,10 +805,47 @@ function carHalf(rig) {
   return { hl: Math.max(1.2, (b.max.z - b.min.z) / 2 - 0.03), hw: Math.max(0.6, (b.max.x - b.min.x) / 2 - 0.03), oz: (b.max.z + b.min.z) / 2 };
 }
 let placeholderTimer = 0;
+// step 5: exhaust backfire flames. HDR emissive cones (well above the bloom threshold) at the tail pipes,
+// lit for a fraction of a second when the throttle snaps shut at speed. Visual only.
+const flameMats = [new THREE.Color(7, 2.4, 0.5), new THREE.Color(1.6, 2.6, 9)].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+const flameGeos = [[0.06, 0.5], [0.03, 0.22]].map(([r, h]) => new THREE.ConeGeometry(r, h, 10, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -h / 2));
+const flame = { t: 0, k: 0, groups: [], lastThr: 0 };
+function exhaustTips(car) {
+  car.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(car.matrixWorld).invert(), box = new THREE.Box3(), m = new THREE.Matrix4(), parts = [];
+  car.traverse((o) => { if (!o.isMesh || !o.geometry) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const b = o.geometry.boundingBox.clone().applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld)); box.union(b); parts.push([o, b]); });
+  const tips = [], c = new THREE.Vector3(), sz = new THREE.Vector3();
+  for (const [o, b] of parts) {
+    if (!(o.material === VM.chrome || /exhaust|muffler|tailpipe/i.test(o.name))) continue;
+    b.getCenter(c); b.getSize(sz);
+    if (c.z < box.min.z + 0.4 && c.y < 0.75 && sz.x < 0.3 && sz.y < 0.3) tips.push(new THREE.Vector3(c.x, c.y, b.min.z));
+  }
+  if (!tips.length) for (const x of [0.4, -0.4]) tips.push(new THREE.Vector3(x, box.min.y + 0.28, box.min.z + 0.02));
+  return tips.slice(0, 4);
+}
+function attachFlames(rig) {
+  flame.groups = exhaustTips(rig.car).map((p) => {
+    const g = new THREE.Group(); g.position.copy(p); g.visible = false;
+    for (let i = 0; i < 2; i++) g.add(new THREE.Mesh(flameGeos[i], flameMats[i]));
+    rig.car.add(g); return g;
+  });
+}
+function updateFlames(dt, speed) {
+  const drop = flame.lastThr - throttle; flame.lastThr = throttle;
+  if (drop > 0.04 && speed > 9 && flame.t <= 0 && Math.random() < 0.6) flame.t = 0.1 + Math.random() * 0.22;
+  flame.t -= dt;
+  const on = flame.t > 0;
+  for (const g of flame.groups) {
+    g.visible = on;
+    if (on) { const f = 0.6 + Math.random() * 0.7; g.scale.set(f, f, 0.7 + Math.random() * 0.9); g.rotation.z = Math.random() * 6.28; }
+  }
+}
 function installPlayer(rig, placeholder = false) {
   const old = player;
   if (old) scene.remove(old.car);
   player = rig; scene.add(rig.car);
+  attachFlames(rig);
   rig.half = carHalf(rig);
   WB = rig.wheelBase;
   // a procedural stand-in while the hero model loads stays hidden (up to 4 s), so the car never pops shape
@@ -3224,8 +3288,30 @@ const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt
       o.connect(g); g.connect(audio.master); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.6); });
   } });
 const _fxSt = { x: 0, z: 0, y: 0, h: 0, simT: 0, started: false };
+const _sd = new THREE.Vector3(), _sp = new THREE.Vector3();
+const GFX_STATE = { mirror: true, shafts: true };
 function renderFrame() {
+  SURF.update(simT, camera, sun, hemi.color, sun.color, night);
   compU.time.value = simT % 1000; compU.near.value = camera.near; compU.far.value = camera.far;
+  if (MIRROR) { // planar reflection, every other frame, only with open water in view
+    if (mirrorSt.n++ % 20 === 0) mirrorSt.on = GFX_STATE.mirror && waterInView();
+    const want = mirrorSt.on && (mirrorSt.frame++ & 1) === 0;
+    if (want) {
+      water.visible = false; const rv = rainMesh.visible; rainMesh.visible = false;
+      MIRROR.U.uMirOn.value = MIRROR.render(renderer, scene, camera) ? 1 : 0;
+      water.visible = true; rainMesh.visible = rv;
+    } else if (!mirrorSt.on) MIRROR.U.uMirOn.value = 0;
+  }
+  // light shafts: sun on (or near) the screen, by day; stronger in fog and haze, gone in heavy rain
+  if (GFX_STATE.shafts) {
+    camera.getWorldDirection(_sd);
+    const facing = _sd.dot(sunDir);
+    _sp.copy(camera.position).addScaledVector(sunDir, 1000).project(camera);
+    compU.sunUV.value.set(_sp.x * 0.5 + 0.5, _sp.y * 0.5 + 0.5);
+    const k = sstep(0.05, 0.45, facing) * sstep(-0.02, 0.12, sunDir.y) * (1 - night) * (1 - rain * 0.8);
+    compU.shaftK.value = k * (0.22 + fogBank.k * 0.5);
+    compU.shaftCol.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(sun.intensity / 3);
+  } else compU.shaftK.value = 0;
   renderer.setRenderTarget(rtHDR);
   renderer.render(scene, camera);
   stats.calls = renderer.info.render.calls; stats.tris = renderer.info.render.triangles;
@@ -3235,6 +3321,18 @@ function renderFrame() {
   compU.tBloom.value = renderBloom().texture;
   pass(compMat, null);
 }
+// per-effect switches for cost measurement (surfaces.js flags, plus the screen passes)
+const GFX_EXTRA = {};
+function GFX_SET(name, on) { if (SURF.set(name, on)) return true; const f = GFX_EXTRA[name]; if (f) { f(on); return true; } return false; }
+const GFX_NAMES = () => [...Object.keys(SURF.FLAGS), ...Object.keys(GFX_EXTRA)];
+GFX_EXTRA.ao = (on) => { compU.aoOn.value = on && AO ? 1 : 0; };
+GFX_EXTRA.bloom = (on) => { compU.bloom.value = on ? 0.45 : 0; };
+GFX_EXTRA.shadows = (on) => { sun.castShadow = on; };
+GFX_EXTRA.softShadows = (on) => { sun.shadow.radius = on && PCSS ? 3 : 1; };
+GFX_EXTRA.mirror = (on) => { GFX_STATE.mirror = on; mirrorSt.n = 0; };
+GFX_EXTRA.shafts = (on) => { GFX_STATE.shafts = on; };
+GFX_EXTRA.flames = (on) => { flame.t = on ? 1e9 : 0; }; // on = hold the flames lit (for screenshots and cost)
+GFX_EXTRA.acesFull = (on) => { compU.acesFull.value = on ? 1 : 0; };
 // Loading screen: rotating tips while the world builds, then three postcards shot in the real world.
 const TIPS = ['Press K to start a police chase.', 'V opens the garage: ten cars to choose from.', 'R puts you back on the road.', 'Shift+Z lets the seasons cycle on their own.',
   'F opens photo mode.', 'Space is the handbrake. Slide it.', 'Side streets are open: turn off the main road and explore.', 'T changes the time of day.',
@@ -3316,6 +3414,7 @@ function frame(now) {
   updateStreetLights();
   if (ready) updateSignals();
   audio.update(frozen ? 0 : car.v, frozen ? 0 : throttle, car.d > ROAD_EDGE + 0.3);
+  updateFlames(frozen ? 0 : dt, frozen ? 0 : Math.abs(car.v));
   if (ready) { _fxSt.x = R.x; _fxSt.z = R.z; _fxSt.y = R.y; _fxSt.h = R.h; _fxSt.simT = simT; _fxSt.started = started && !frozen; FXs.update(frozen ? 0 : dt, _fxSt); }
   stats.fps = 1 / Math.max(1e-3, frameEma);
   if (started) {
@@ -3339,6 +3438,11 @@ requestAnimationFrame(frame);
 
 // Hooks for the automated tests (tests/smoke.cjs)
 window.__game = {
+  gfx: (name, on) => GFX_SET(name, on), gfxList: () => GFX_NAMES(),
+  bench: (n = 6) => { // render n frames back to back, GPU-synced: ms per frame (camera and world frozen)
+    const gl = renderer.getContext(), px = new Uint8Array(4); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now(); for (let i = 0; i < n; i++) { renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return (performance.now() - t0) / n;
+  },
   setBigMap, bigMap, mapZoom: (s, ax, ay, instant) => mapZoom(s, ax, ay, instant), mapPan: (dx, dz) => { bigMap.cx += dx; bigMap.cz += dz; clampView(); bigMap.dirty = true; }, mapView, mapFit: () => mapFit(),
   footHot: () => { let best = null, n = 0; for (const [k, f] of footCache) if (f.length > n) { n = f.length; best = { x: f[0], z: f[1], n: f.length / 5 }; } return best; }, // a cached chunk with the most buildings
   mapStats: () => ({ tiles: tiles.size, queue: bakeQueue.size, lastMs: mapStat.lastMs, bakeMs: mapStat.bakeMs, miniMs: mapStat.miniMs, scale: bigMap.scale, target: bigMap.target, labels: { ...mapStat.labels }, feet: footCache.size, bldg: [...tiles.values()].reduce((a, t) => a + (t.z <= 1 ? t.nb : 0), 0) }),
@@ -3346,7 +3450,7 @@ window.__game = {
   isReady: () => ready, start, returnToRoad, setGarage, CARS, chooseCar, photo, setChase, signalState, chaseState: () => chase, setSeason: (i) => setSeason(i, false), setWeather: (v) => { weatherOverride = v; },
   setTime: (t) => { timeOfDay = timeTarget = t; }, setCam, setLook, setPhoto, setMap,
   setWeatherMode: (i) => setWeatherMode(i, false), weather: () => ({ mode: WEATHER_MODES[weatherMode], storm: storm.k, flash: storm.flash, fog: fogBank.k, rain }),
-  debug: { renderer, rtHDR, MATS, compU, seasonU, photoCam: (yaw, pitch, dist) => { setPhoto(true); Object.assign(photo, { yaw, pitch, dist }); } }, // tests: a fixed photo camera (e.g. straight down to compare with the map)
+  debug: { sunDir: () => sunDir.clone(), mirrorOn: () => MIRROR ? MIRROR.U.uMirOn.value : -1, renderer, rtHDR, MATS, compU, seasonU, photoCam: (yaw, pitch, dist) => { setPhoto(true); Object.assign(photo, { yaw, pitch, dist }); } }, // tests: a fixed photo camera (e.g. straight down to compare with the map)
   features: FXs, post: () => ({ ao: !!AO && compU.aoOn.value > 0.5, refl: compU.reflOn.value > 0.5, fxaa: compU.fxaa.value > 0.5, horizonY: compU.horizonY.value }),
   state: () => ({ pedsDown, pedsFallen: peds.list.filter((p) => p.fall).length, chase: chase.on, cops: chase.cops.length, copDist: chase.minD, peds: peds.body.count, traffic: traffic.length, gridCars: gridCars.length, car: carSpec.id, garage: garageOpen, heroReady, autoDrive, camMode, look: settings.look, photo: photo.on, map: settings.map, bigMap: bigMap.open, paused, started, prScale, cruise, steer: car.steer, axis: input.axis, season: seasonIdx, rain, worker: !!workerReady, fallback: !!fallbackGen, pending: pending.size, wetTime, simT, y: car.y, mapRange: settings.mapRange }),
 };

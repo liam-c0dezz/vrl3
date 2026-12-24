@@ -73,14 +73,16 @@ export function createAO(THREE, fsMat) {
       float rUV = min(radius / (z * 2.0 * tanXY.y), 0.12);
       float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       float occ = 0.0;
-      for (int i = 0; i < 8; i++) {
-        float a = ang + float(i) * 2.3999632, r = sqrt((float(i) + 0.5) / 8.0);
+      // 8 samples over the full radius (corners, under cars) + 4 in a tight ring for contact gaps
+      // (kerb joints, window reveals, where a wall meets the pavement)
+      for (int i = 0; i < 12; i++) {
+        float a = ang + float(i) * 2.3999632, r = i < 8 ? sqrt((float(i) + 0.5) / 8.0) : 0.12 + 0.05 * float(i - 8);
         vec2 o = vec2(cos(a), sin(a)) * r * rUV * vec2(res.y / res.x, 1.0);
         vec3 v = vpos(vUv + o) - P;
         float vv = dot(v, v);
         occ += max(0.0, dot(v, N) - 0.002 * z) / (vv + 0.04) * (1.0 - smoothstep(radius * radius, radius * radius * 4.0, vv));
       }
-      float ao = clamp(1.0 - occ * radius * 0.16, 0.0, 1.0);
+      float ao = clamp(1.0 - occ * radius * 0.13, 0.0, 1.0);
       gl_FragColor = vec4(pow(ao, power), z, 0.0, 1.0);
     }`);
   const BU = { tSrc: { value: null }, dir: { value: new THREE.Vector2() } };
@@ -112,18 +114,26 @@ export const compositeUniforms = (THREE) => ({
   tAO: { value: null }, aoOn: { value: 0 }, aoStr: { value: 0.8 }, horizonY: { value: 0.5 }, reflOn: { value: 1 }, fxaa: { value: 1 },
   gLift: { value: new THREE.Vector3() }, gGamma: { value: new THREE.Vector3(1, 1, 1) }, gGain: { value: new THREE.Vector3(1, 1, 1) },
   gSplitS: { value: new THREE.Vector3(1, 1, 1) }, gSplitH: { value: new THREE.Vector3(1, 1, 1) },
+  shaftK: { value: 0 }, sunUV: { value: new THREE.Vector2(0.5, 0.8) }, shaftCol: { value: new THREE.Vector3(1, 0.9, 0.7) }, acesFull: { value: 1 },
 });
 export function compositeFrag({ mobile }) {
   const TAPS = mobile ? 3 : 8;
   return `
   uniform sampler2D tColor, tDepth, tBloom, tAO; uniform vec2 res; uniform float near, far, time, look, pr, exposure, bloom, sat, contrast;
-  uniform float aoOn, aoStr, horizonY, reflOn, fxaa;
+  uniform float aoOn, aoStr, horizonY, reflOn, fxaa, shaftK, acesFull; uniform vec2 sunUV; uniform vec3 shaftCol;
   uniform vec3 shadowTint, hiTint, ink, paper, gLift, gGamma, gGain, gSplitS, gSplitH; varying vec2 vUv;
   float lin(vec2 uv){ float z = texture2D(tDepth, uv).x * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }
   float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float bayer(vec2 p){ vec2 q = mod(floor(p), 4.0); int i = int(q.x + q.y * 4.0);
     float m[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.); return (m[i] + 0.5) / 16.0; }
   vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+  // full ACES fitted curve (Stephen Hill): sRGB -> ACEScg-ish input matrix, RRT+ODT rational fit, output matrix.
+  // It rolls highlights off toward white with the film-like hue shift the one-curve fit lacks.
+  vec3 rrtOdt(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+  vec3 acesFitted(vec3 c){
+    const mat3 I = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+    const mat3 O = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+    return clamp(O * rrtOdt(I * c), 0.0, 1.0); }
   vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
   float tl(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
   vec3 tc(vec2 uv){ return texture2D(tColor, uv).rgb; }
@@ -171,6 +181,17 @@ export function compositeFrag({ mobile }) {
       c = c * (1.0 - wet * 0.25) + (mir * fres + st) * wet;
     }
     c += texture2D(tBloom, vUv).rgb * bloom;
+    if (shaftK > 0.001) { // light shafts: march toward the sun, counting open sky (far depth) along the way
+      vec2 dl = sunUV - vUv; float j = hash(gl_FragCoord.xy + time), s = 0.0;
+      for (int k = 0; k < ${mobile ? 8 : 20}; k++) {
+        vec2 uv = vUv + dl * ((float(k) + j) / ${mobile ? 8 : 20}.0) * 0.92;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
+        s += step(0.99995, texture2D(tDepth, uv).x);
+      }
+      s /= ${mobile ? 8 : 20}.0;
+      float fall = exp(-length(dl * vec2(res.x / res.y, 1.0)) * 2.4);
+      c += shaftCol * s * fall * shaftK;
+    }
     if (look > 0.5) { // ink outlines from depth discontinuities
       float d = dP, o = max(1.0, pr * 0.8);
       float lap = abs(lin(vUv - vec2(px.x * o, 0.0)) + lin(vUv + vec2(px.x * o, 0.0)) - 2.0 * d)
@@ -178,7 +199,7 @@ export function compositeFrag({ mobile }) {
       float edge = smoothstep(0.025, 0.08, lap / d) * (1.0 - smoothstep(70.0, 260.0, d));
       c = mix(c, ink * 0.3, edge * 0.85);
     }
-    c = aces(c * exposure);
+    c = acesFull > 0.5 ? acesFitted(c * exposure * 2.0) : aces(c * exposure); // x2.0 matches mid grey of the old fit
     c = toSRGB(c);
     if (look < 0.5) { // regional grade: lift / gamma / gain, then a split tone
       c = pow(max(c * gGain + gLift * (1.0 - c), 0.0), 1.0 / gGamma);

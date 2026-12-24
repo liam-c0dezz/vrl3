@@ -132,9 +132,9 @@ export function makeCityBuild(ctx) {
     const strips = striped ? Math.max(2, Math.round(gw / 0.6)) : 1;
     for (let i = 0; i < strips; i++) {
       const za = zc - gw / 2 + (i * gw) / strips, zb = za + gw / strips, c2 = striped && i % 2 ? WHITE : ac;
-      quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
-      quad(G, 'trim', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [-f * cs * 0.4, -0.9, f * sn * 0.4], null, mul3(c2, 0.55));
-      quad(G, 'trim', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.32, zb), P(f * ax1, ay1 - 0.32, za), [f * cs, 0, -f * sn], null, c2);
+      quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [f * cs * 0.4, 0.9, -f * sn * 0.4], null, c2);
+      quad(G, 'fabric', P(f * ax0, ay0, za), P(f * ax0, ay0, zb), P(f * ax1, ay1, zb), P(f * ax1, ay1, za), [-f * cs * 0.4, -0.9, f * sn * 0.4], null, mul3(c2, 0.55));
+      quad(G, 'fabric', P(f * ax1, ay1, za), P(f * ax1, ay1, zb), P(f * ax1, ay1 - 0.32, zb), P(f * ax1, ay1 - 0.32, za), [f * cs, 0, -f * sn], null, c2);
     }
   }
   // a sidewalk shed (NY scaffolding): posts at the kerb side, a plywood deck at 3.2 m; never past 2.3 m from the facade
@@ -426,22 +426,22 @@ export function makeCityBuild(ctx) {
       const fw = Math.min(w - 1.4, 6.2), fz = (r() - 0.5) * (w - fw - 1.2), dep = 1.15, fe = col('#18191c');
       for (let k = 1; k < nf; k++) {
         const yk = G0 + (k - 1) * FH - 0.05;
-        B('trim', f * (d / 2 + dep / 2), yk, fz, dep, 0.07, fw, fe, null, NA);
-        B('trim', f * (d / 2 + dep - 0.02), yk + 0.95, fz, 0.05, 0.05, fw, fe, null, NA);
-        B('trim', f * (d / 2 + dep - 0.02), yk + 0.45, fz, 0.03, 0.03, fw, fe, null, NA);
-        for (const s of [-1, 1]) B('trim', f * (d / 2 + dep / 2), yk + 0.95, fz + s * (fw / 2 - 0.02), dep, 0.05, 0.05, fe, null, NA);
-        for (let i = 0; i <= 3; i++) B('trim', f * (d / 2 + dep - 0.02), yk, fz - fw / 2 + (i * fw) / 3, 0.04, 0.98, 0.04, fe, null, NA);
+        B('rust', f * (d / 2 + dep / 2), yk, fz, dep, 0.07, fw, fe, null, NA);
+        B('rust', f * (d / 2 + dep - 0.02), yk + 0.95, fz, 0.05, 0.05, fw, fe, null, NA);
+        B('rust', f * (d / 2 + dep - 0.02), yk + 0.45, fz, 0.03, 0.03, fw, fe, null, NA);
+        for (const s of [-1, 1]) B('rust', f * (d / 2 + dep / 2), yk + 0.95, fz + s * (fw / 2 - 0.02), dep, 0.05, 0.05, fe, null, NA);
+        for (let i = 0; i <= 3; i++) B('rust', f * (d / 2 + dep - 0.02), yk, fz - fw / 2 + (i * fw) / 3, 0.04, 0.98, 0.04, fe, null, NA);
         if (k < nf - 1) { // the stair to the next platform, alternating direction
           const s = k % 2 ? 1 : -1, za = fz - s * (fw / 2 - 0.9), zb = fz + s * (fw / 2 - 0.9);
           const a = [f * (d / 2 + dep * 0.55), yk + 0.07, za], b = [f * (d / 2 + dep * 0.55), yk + FH, zb];
           const { P } = F, hw = 0.32;
           const A = P(a[0] - hw, a[1], a[2]), Bp = P(b[0] - hw, b[1], b[2]), Cp = P(b[0] + hw, b[1], b[2]), D = P(a[0] + hw, a[1], a[2]);
           const up = F.N(0, 1, 0);
-          quad(G, 'trim', A, Bp, Cp, D, [up[0], 1, up[2]], null, fe);
-          quad(G, 'trim', A, Bp, Cp, D, [0, -1, 0], null, fe);
+          quad(G, 'rust', A, Bp, Cp, D, [up[0], 1, up[2]], null, fe);
+          quad(G, 'rust', A, Bp, Cp, D, [0, -1, 0], null, fe);
         }
       }
-      B('trim', f * (d / 2 + dep * 0.55), G0 - 2.6, fz + fw / 2 - 0.8, 0.05, 2.5, 0.5, fe, null, NA); // drop ladder
+      B('rust', f * (d / 2 + dep * 0.55), G0 - 2.6, fz + fw / 2 - 0.8, 0.05, 2.5, 0.5, fe, null, NA); // drop ladder
       roofClutter(G, F, r, H + 0.3, d - 1, w - 0.5, { n: 1, bulk: 0.8, tank: w > 9 ? 0.15 : 0, ant: 0.5 });
     },
     // ------------------------------------------------------------ industrial: brick lofts or sheds, sawtooth roofs, docks
@@ -449,15 +449,15 @@ export function makeCityBuild(ctx) {
       const B = F.B, H = 7 + r() * 5;
       const loft = TEMP && r() < 0.6; // a brick loft with rows of windows (Chicago / NY), else a plain shed
       const c = loft ? vary(r, pal(r, 'brown', 'classic'), 0.06) : pickOf(r, [CONCRETE, col('#a8a090'), col('#8a5a44'), col('#c8c0b0'), col('#9aa4a8'), col('#7a6a5a')]);
-      if (loft) { const uv = facadeUV('brick', r); uv[3] = 0; B('facade_brick', 0, 0, 0, d, H, w, c, uv); } else B('trim', 0, 0, 0, d, H, w, c);
-      for (let k = 0; k < 2; k++) B('trim', f * (d / 2 + 0.03), 1.2 + k * (H - 2.2) * 0.5 + 0.2, 0, 0.06, 0.12, w, mul3(c, 0.8), null, NA); // panel joints / string courses
+      if (loft) { const uv = facadeUV('brick', r); uv[3] = 0; B('facade_brick', 0, 0, 0, d, H, w, c, uv); } else B('rust', 0, 0, 0, d, H, w, c);
+      for (let k = 0; k < 2; k++) B('rust', f * (d / 2 + 0.03), 1.2 + k * (H - 2.2) * 0.5 + 0.2, 0, 0.06, 0.12, w, mul3(c, 0.8), null, NA); // panel joints / string courses
       B('glass', f * (d / 2 + 0.02), H - 2.6, 0, 0.04, 1.2, w - 2, WHITE, null, NA);
       const nd = Math.max(1, Math.floor(w / 9));
       for (let i = 0; i < nd; i++) {
         const zz = -w / 2 + (w / nd) * (i + 0.5), dw = Math.min(4, w / nd - 1.5);
-        B('trim', f * (d / 2 + 0.04), 0, zz, 0.08, 4.4, dw, col('#5a5e64'), null, NA);
-        for (let k = 1; k < 6; k++) B('trim', f * (d / 2 + 0.085), k * 0.73, zz, 0.02, 0.04, dw, col('#484c52'), null, NA); // roll-up slats
-        B('trim', f * (d / 2 + 0.1), 4.45, zz, 0.2, 0.3, dw + 0.4, DARK, null, NA);
+        B('rust', f * (d / 2 + 0.04), 0, zz, 0.08, 4.4, dw, col('#5a5e64'), null, NA);
+        for (let k = 1; k < 6; k++) B('rust', f * (d / 2 + 0.085), k * 0.73, zz, 0.02, 0.04, dw, col('#484c52'), null, NA); // roll-up slats
+        B('rust', f * (d / 2 + 0.1), 4.45, zz, 0.2, 0.3, dw + 0.4, DARK, null, NA);
       }
       if (r() < 0.45 && d > 12) { // sawtooth roof with north-light glazing
         const nT = Math.max(2, Math.floor(d / 7)), tw = d / nT, th = 1.8, { P, N } = F;
