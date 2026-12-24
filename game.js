@@ -622,9 +622,9 @@ const MATS = {
   metal: std({ vertexColors: true, metalness: 0.75, roughness: 0.38 }),
 };
 // step 1 surfaces (surfaces.js): ground noise + rock normals on the terrain, chrome smudge vs rust roughness maps
-const SF = createSurfaces(THREE);
-SF.ground(MATS.terrain); SF.chrome(MATS.chrome);
-MATS.rust = SF.rust(std({ vertexColors: true, roughness: 0.8, metalness: 0.4 }));
+const SURF = createSurfaces(THREE);
+SURF.ground(MATS.terrain); SURF.chrome(MATS.chrome);
+MATS.rust = SURF.rust(std({ vertexColors: true, roughness: 0.8, metalness: 0.4 }));
 POST.wetRoad(MATS.road, seasonU, 'road'); POST.wetRoad(MATS.road2, seasonU, 'road'); POST.wetRoad(MATS.paint, seasonU, 'paint'); POST.wetRoad(MATS.sidewalk, seasonU, 'walk');
 const NO_SHADOW = new Set(['neon', 'sign', 'paint', 'road', 'road2', 'sidewalk', 'rail', 'pool', 'streetsign', 'billboard']);
 const FACADES = [MATS.facade_deco, MATS.facade_condo, MATS.facade_tower, MATS.facade_house, MATS.facade_brick];
@@ -768,7 +768,7 @@ const VM = {
   plate: std({ color: 0xf2f2ea, roughness: 0.6 }),
   white: std({ color: 0xf6f2ea, roughness: 0.5 }),
 };
-SF.chrome(VM.chrome);
+SURF.chrome(VM.chrome);
 const carsLib = createCars(THREE, VM);
 // The player's car: chosen in the garage, remembered between visits. Starts on a procedural car and
 // swaps to the detailed model as soon as it has loaded.
@@ -3231,7 +3231,7 @@ const FXs = FX.createFeatures({ THREE, scene, world, REGION_ID, MOBILE, groundAt
   } });
 const _fxSt = { x: 0, z: 0, y: 0, h: 0, simT: 0, started: false };
 function renderFrame() {
-  SF.update(simT, camera, sun, hemi.color, sun.color, night);
+  SURF.update(simT, camera, sun, hemi.color, sun.color, night);
   compU.time.value = simT % 1000; compU.near.value = camera.near; compU.far.value = camera.far;
   renderer.setRenderTarget(rtHDR);
   renderer.render(scene, camera);
@@ -3244,8 +3244,8 @@ function renderFrame() {
 }
 // per-effect switches for cost measurement (surfaces.js flags, plus the screen passes)
 const GFX_EXTRA = {};
-function GFX_SET(name, on) { if (SF.set(name, on)) return true; const f = GFX_EXTRA[name]; if (f) { f(on); return true; } return false; }
-const GFX_NAMES = () => [...Object.keys(SF.FLAGS), ...Object.keys(GFX_EXTRA)];
+function GFX_SET(name, on) { if (SURF.set(name, on)) return true; const f = GFX_EXTRA[name]; if (f) { f(on); return true; } return false; }
+const GFX_NAMES = () => [...Object.keys(SURF.FLAGS), ...Object.keys(GFX_EXTRA)];
 GFX_EXTRA.ao = (on) => { compU.aoOn.value = on && AO ? 1 : 0; };
 GFX_EXTRA.bloom = (on) => { compU.bloom.value = on ? 0.45 : 0; };
 GFX_EXTRA.shadows = (on) => { sun.castShadow = on; };
